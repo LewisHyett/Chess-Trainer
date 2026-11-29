@@ -4,6 +4,8 @@ Pulls your Chess.com games, finds the openings where you drop the most points,
 and turns the moves you got wrong into spaced-repetition drills on a board in
 your browser.
 
+![Game review: a mistake explained, with best-move arrow, eval graph and clocks](docs/images/review.png)
+
 ## What you need
 
 - **Python 3.10+**
@@ -46,14 +48,33 @@ Double-click **`Open trainer.bat`** (or run `python -m trainer serve`). The brow
 opens by itself, and new Chess.com games are fetched and analysed in the background
 each time it starts. The pages:
 
-- **Drills**: positions from your games where you went wrong, on a spaced-repetition
-  schedule. Buttons to get new games, analyse, or import a PGN.
-- **Opening reps**: learn the main line of 9 popular openings, 10 moves deep. Each rep
-  starts from move 1; one new move is explained per rep. Hint button included.
-- **Review a game**: every move with best-move arrows, an eval bar and graph, clock
-  times, mistake types, "add to drills", repertoire buttons, and play-on vs Stockfish.
-- **Weak areas**: worst openings, mistakes by game stage and type, time trouble,
-  repeated mistakes, drill history and your repertoire.
+### Drills
+
+Positions from your games where you went wrong, on a spaced-repetition schedule.
+Find the move you should have played. Buttons to get new games, analyse, or import a PGN.
+
+![Drills page](docs/images/drills.png)
+
+### Opening reps
+
+Learn the main line of 9 popular openings, 10 moves deep. Each rep starts from
+move 1; one new move is explained per rep. Hint button included.
+
+![Opening reps page](docs/images/reps.png)
+
+### Review a game
+
+Every move with best-move arrows, an eval bar and graph, clock times, mistake
+types, "add to drills", repertoire buttons, and play-on vs Stockfish. The
+screenshot at the top of this page shows a review. An **Analysis board** tab
+lets you explore any position without saving anything.
+
+### Weak areas
+
+Worst openings, mistakes by game stage and type, time trouble, repeated
+mistakes, drill history and your repertoire, with a short "what to work on" list.
+
+![Weak areas page](docs/images/weak.png)
 
 Everything works offline once installed (the board libraries are bundled).
 
@@ -68,6 +89,44 @@ python -m trainer sync --chesscom YOUR_USERNAME
 
 Put that in Windows Task Scheduler or cron to run daily, then open the drill
 page whenever you like.
+
+## Example output
+
+`python -m trainer report` ranks your openings by points lost and lists repeated mistakes:
+
+```
+109 games, 252 drill cards
+
+Openings costing you the most points (min 3 games):
+Colour  Opening                                       G    W    D    L  Score   Lost
+black   Caro Kann Defense                            16    5    1   10    34%    2.5
+white   Scandinavian Defense Mieses                   4    1    0    3    25%    1.0
+white   Caro Kann Defense                             3    1    1    1    50%    0.0
+black   Van t Kruijs                                  3    2    0    1    67%   -0.5
+white   Queens Pawn Opening                           3    2    0    1    67%   -0.5
+
+Mistakes you keep repeating:
+  x2  white  after 1.e4 e5 2.Nf3 Bc5
+        you played Bb5, better was Nxe5 (-168 cp)  [Kings Pawn Opening Kings Knight Variation]
+```
+
+`python -m trainer tree --color black --start "e4 c6"` shows how each branch of
+an opening goes for you:
+
+```
+Your games as black after 1.e4 c6 (branches with 2+ games, score = your points %):
+
+2.d4                                 4 games   62%  (W2 D1 L1)
+  2...d5                             4 games   62%  (W2 D1 L1)
+    3.e5                             2 games   25%  (W0 D1 L1)
+      3...Bf5                        2 games   25%  (W0 D1 L1)
+2.Nf3                                3 games    0%  (W0 D0 L3)  <-- weak
+  2...d5                             3 games    0%  (W0 D0 L3)  <-- weak
+2.Bc4                                2 games    0%  (W0 D0 L2)
+  2...d5                             2 games    0%  (W0 D0 L2)
+    3.exd5                           2 games    0%  (W0 D0 L2)
+      3...cxd5                       2 games    0%  (W0 D0 L2)
+```
 
 ## How it works
 
