@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weak areas</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  main.wide { display:block; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px; align-items:start; }
+  .wide2 { grid-column:span 2; }
+  @media (max-width:700px) { .wide2 { grid-column:auto; } }
+  #focus { margin-bottom:18px; }
+  #focus ol { margin:6px 0 0; padding-left:22px; } #focus li { margin:6px 0; }
+  h2 { font-size:17px; margin:0 0 4px; }
+  .sub { margin:0 0 12px; }
+  .tiles { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+  .tile { background:var(--card); border-radius:10px; padding:12px 16px; min-width:130px; }
+  .tile b { display:block; font-size:26px; line-height:1.2; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:5px 6px; text-align:left; border-bottom:1px solid #8882; }
+  th { color:var(--muted); font-weight:500; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .bars { display:grid; grid-template-columns:auto 1fr auto; gap:8px 10px; align-items:center; font-size:14px; }
+  .track { height:14px; }
+  .bar { height:14px; background:#257de0; border-radius:0 4px 4px 0; min-width:2px; }
+  .val { font-variant-numeric:tabular-nums; color:var(--muted); }
+  .days { display:flex; align-items:flex-end; gap:2px; height:90px; border-bottom:1px solid #8886; }
+  .day { flex:1; background:#257de0; border-radius:3px 3px 0 0; min-height:0; }
+  .day.none { background:transparent; }
+  .hit { position:relative; }
+  #tip { position:fixed; pointer-events:none; background:var(--card); border:1px solid #8886; border-radius:6px;
+         padding:4px 8px; font-size:13px; display:none; z-index:5; box-shadow:0 2px 8px #0003; }
+  a { color:inherit; }
+  .rep-row button { font-size:13px; padding:2px 8px; }
+  [data-dd] { cursor:pointer; }
+  .bars [data-dd]:hover, tr[data-dd]:hover td { background:rgba(127,127,127,.12); }
+  .bars > span { padding:2px 4px; border-radius:4px; }
+  .hint { font-size:12px; margin-top:8px; }
+  #dd { position:fixed; top:0; right:0; bottom:0; width:min(560px, 100vw); background:var(--card);
+        box-shadow:-8px 0 30px #0006; z-index:10; display:flex; flex-direction:column; transform:translateX(105%);
+        transition:transform .2s; }
+  #dd.open { transform:none; }
+  #dd header { padding:16px 18px 10px; border-bottom:1px solid #8883; display:flex; gap:10px; align-items:flex-start; }
+  #dd header h2 { flex:1; margin:0; }
+  #ddbody { overflow:auto; padding:6px 10px 20px; }
+  .item { display:grid; grid-template-columns:30px 1fr auto; gap:2px 10px; align-items:center; padding:9px 8px;
+          border-bottom:1px solid #8882; border-radius:6px; }
+  .item:hover { background:rgba(127,127,127,.1); }
+  .res { grid-row:span 2; width:26px; height:26px; border-radius:6px; display:grid; place-items:center; font-weight:700; color:#fff; font-size:13px; }
+  .res.win { background:#2e7d32; } .res.loss { background:#c62828; } .res.draw { background:#777; }
+  .item .sub { font-size:13px; color:var(--muted); grid-column:2 / 4; }
+  .blunder { color:var(--bad); font-weight:700; } .mistake { color:var(--bad); }
+  #ddsum { padding:0 18px 8px; }
+</style>
+</head>
+<body>
+<nav><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/review?free=1">Analysis board</a><a href="/weak" class="here">Weak areas</a></nav>
+<main class="wide">
+  <div class="tiles" id="tiles"></div>
+  <section class="panel" id="focus"><h2>What to work on</h2><ol id="focuslist"><li class="muted">Loading…</li></ol></section>
+  <p class="muted" id="coverage"></p>
+  <div class="grid">
+    <section class="panel wide2"><h2>Openings costing you points</h2>
+      <p class="muted sub">Ranked by points lost compared with scoring 50%.</p>
+      <div id="openings">Loading…</div></section>
+    <section class="panel"><h2>When you go wrong</h2>
+      <p class="muted sub">Mistakes + blunders per 100 of your moves, by stage of the game.</p>
+      <div id="phases"></div></section>
+    <section class="panel"><h2>What kind of mistakes</h2>
+      <p class="muted sub">Rough labels for your mistakes and blunders.</p>
+      <div id="themes"></div></section>
+    <section class="panel"><h2>Time trouble</h2>
+      <p class="muted sub">Mistakes + blunders per 100 moves, with under 30 seconds on your clock vs. more.</p>
+      <div id="clock"></div></section>
+    <section class="panel"><h2>Drilling, last 30 days</h2>
+      <p class="muted sub">Drills answered per day. Hover a day for your accuracy.</p>
+      <div id="history"></div></section>
+    <section class="panel"><h2>Mistakes you keep repeating</h2>
+      <p class="muted sub">Positions where you've gone wrong more than once.</p>
+      <div id="repeats"></div></section>
+    <section class="panel"><h2>Your repertoire</h2>
+      <p class="muted sub">Moves you've chosen in game review (★). Leaving them in a game makes a drill.</p>
+      <div id="repertoire"></div></section>
+  </div>
+</main>
+<div id="tip"></div>
+<aside id="dd" aria-hidden="true">
+  <header><h2 id="ddtitle"></h2><button id="ddclose" title="Close (Esc)">✕</button></header>
+  <p class="muted" id="ddsum"></p>
+  <div id="ddbody"></div>
+</aside>
+<script>
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const pct = x => Math.round(x * 100) + '%';
+const per100 = (bad, moves) => moves ? (100 * bad / moves) : 0;
+function line(l) {
+  return (l || '').split(' ').filter(Boolean).map((s, i) => i % 2 ? s : `${i / 2 + 1}.${s}`).join(' ') || '(start)';
+}
+
+// one tooltip for every chart: elements with data-tip
+document.addEventListener('mousemove', e => {
+  const t = e.target.closest('[data-tip]');
+  $('tip').style.display = t ? 'block' : 'none';
+  if (t) { $('tip').textContent = t.dataset.tip; $('tip').style.left = e.clientX + 12 + 'px'; $('tip').style.top = e.clientY - 34 + 'px'; }
+});
+
+function bars(rows, fmt) {  // rows: [{label, value, tip, dd}]  dd = drill-down {kind, value, title}
+  const max = Math.max(...rows.map(r => r.value), 0.0001);
+  const dd = r => r.dd ? ` data-dd="${esc(JSON.stringify(r.dd))}"` : '';
+  return `<div class="bars">${rows.map(r => `
+    <span${dd(r)}>${esc(r.label)}</span>
+    <div class="track hit"${dd(r)} data-tip="${esc(r.tip)} · click to see them"><div class="bar" style="width:${100 * r.value / max}%"></div></div>
+    <span class="val"${dd(r)}>${fmt(r.value)}</span>`).join('')}</div>
+    <p class="muted hint">Click a row to see the moves.</p>`;
+}
+const ddAttr = o => ` data-dd="${esc(JSON.stringify(o))}"`;
+
+// ---------- drill-down drawer ----------
+function fmtDate(t) { return t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' }) : ''; }
+async function openDetail(o) {
+  const from = '&from=' + encodeURIComponent(JSON.stringify(o));  // review shows this list beside the game
+  history.replaceState(null, '', '/weak?dd=' + encodeURIComponent(JSON.stringify(o)));  // Back returns here, open
+  $('ddtitle').textContent = o.title;
+  $('ddsum').textContent = 'Loading…'; $('ddbody').innerHTML = '';
+  $('dd').classList.add('open'); $('dd').setAttribute('aria-hidden', 'false');
+  const q = new URLSearchParams({ kind: o.kind, value: o.value ?? '', color: o.color ?? '' });
+  const d = await fetch('/api/weak/detail?' + q).then(r => r.json());
+  if (o.kind === 'opening') {
+    const w = d.games.filter(g => g.result === 'win').length, l = d.games.filter(g => g.result === 'loss').length;
+    $('ddsum').innerHTML = `${d.games.length} games · ${w} won, ${l} lost. Newest first. ` +
+      `<a href="/?opening=${encodeURIComponent(o.value)}">Drill your mistakes in this opening →</a>`;
+    $('ddbody').innerHTML = d.games.map(g => `<a class="item" href="/review?game=${encodeURIComponent(g.id)}${from}" style="text-decoration:none">
+      <span class="res ${g.result}">${g.result[0].toUpperCase()}</span><b>vs ${esc(g.opponent)}</b>
+      <span class="muted">${fmtDate(g.played_at)}</span><span class="sub">${esc(g.opening || '')} · Review →</span></a>`).join('');
+    return;
+  }
+  const mark = { blunder: '??', mistake: '?', inaccuracy: '?!' };
+  $('ddsum').textContent = `${d.moves.length} moves in ${d.games.length} games. Biggest mistakes first. Click one to see it in the game.`;
+  $('ddbody').innerHTML = d.moves.length ? d.moves.map(m => {
+    const g = m.game || {}, n = `${Math.floor(m.ply / 2) + 1}${m.ply % 2 ? '…' : '.'}`;
+    return `<a class="item" href="/review?game=${encodeURIComponent(m.game_id)}&ply=${m.ply}${from}" style="text-decoration:none">
+      <span class="res ${g.result || 'draw'}">${(g.result || '?')[0].toUpperCase()}</span>
+      <span>${n} <span class="${m.verdict}">${esc(m.san)}${mark[m.verdict] || ''}</span>
+        <span class="muted">· best ${esc(m.best_san || '?')}${m.loss ? `, ${(m.loss / 100).toFixed(1)} pawns better` : ''}</span></span>
+      <span class="muted">${fmtDate(g.played_at)}</span>
+      <span class="sub">vs ${esc(g.opponent || '?')} · ${esc(g.opening || '')}${m.clock != null ? ` · ${Math.floor(m.clock / 60)}:${String(Math.floor(m.clock % 60)).padStart(2, '0')} left` : ''}</span></a>`;
+  }).join('') : '<p class="muted">Nothing here yet.</p>';
+}
+function closeDetail() { $('dd').classList.remove('open'); $('dd').setAttribute('aria-hidden', 'true'); history.replaceState(null, '', '/weak'); }
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-dd]'), a = e.target.closest('a');
+  if (t && (!a || a === t)) { e.preventDefault(); openDetail(JSON.parse(t.dataset.dd)); }  // inner links (e.g. "drill") still work
+});
+$('ddclose').onclick = closeDetail;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
+
+// Opening reps line for an opening name from your games (ids from static/openings.json)
+function repsId(name) {
+  const map = [[/caro/i, 'caro'], [/scandinav/i, 'scandi'], [/najdorf|sicilian/i, 'najdorf'], [/french/i, 'french'],
+    [/italian|giuoco/i, 'italian'], [/ruy|spanish/i, 'ruy'], [/queen.?s gambit decl/i, 'qgd'], [/king.?s indian/i, 'kid'], [/london/i, 'london']];
+  return (map.find(([re]) => re.test(name || '')) || [])[1];
+}
+
+async function load() {
+  const r = await fetch('/api/weak');
+  if (!r.ok) { $('openings').textContent = 'The trainer is running old code. Close its window and open it again.'; return; }
+  const d = await r.json();
+  const today = d.history.at(-1);
+  const bad = d.phases.reduce((a, p) => a + p.bad, 0), moves = d.phases.reduce((a, p) => a + p.moves, 0);
+  $('tiles').innerHTML = `
+    <div class="tile"><b>${d.streak}</b><span class="muted">day drill streak</span></div>
+    <div class="tile"><b>${today.total}</b><span class="muted">drills today${today.total ? ` · ${pct(today.correct / today.total)} right` : ''}</span></div>
+    <div class="tile"><b>${moves ? per100(bad, moves).toFixed(1) : '–'}</b><span class="muted">mistakes per 100 moves</span></div>
+    <div class="tile"><b>${d.reviewed}/${d.games}</b><span class="muted">games fully reviewed</span></div>`;
+  $('coverage').textContent = d.reviewed < d.games
+    ? `"When you go wrong", "What kind" and "Time trouble" use the ${d.reviewed} fully reviewed games. The rest are reviewed in the background each time the trainer starts (or press Analyse only on the Drills page).`
+    : '';
+
+  // Plain-English priorities from the numbers below
+  const tips = [];
+  const worstOpen = d.openings.find(o => o.score < 0.5);
+  if (worstOpen) tips.push(`<b>${esc(worstOpen.opening)} as ${worstOpen.color}</b> is your worst opening (${pct(worstOpen.score)} from ${worstOpen.games} games). ` +
+    `<a href="#"${ddAttr({ kind: 'opening', value: worstOpen.opening, color: worstOpen.color, title: `${worstOpen.opening} as ${worstOpen.color}` })}>See the games</a>, ` +
+    `<a href="/?opening=${encodeURIComponent(worstOpen.opening)}">drill your mistakes in it</a>` +
+    (repsId(worstOpen.opening) ? ` or <a href="/reps?opening=${repsId(worstOpen.opening)}">learn the main line in Opening reps</a>.` : '.'));
+  const phRate = d.phases.map(p => ({ ...p, rate: per100(p.bad, p.moves) })).sort((a, b) => b.rate - a.rate);
+  if (phRate.length > 1 && phRate[0].rate > phRate[1].rate * 1.3)
+    tips.push(`You make the most mistakes in the <b>${phRate[0].phase}</b>: ${phRate[0].rate.toFixed(0)} per 100 moves, vs ${phRate[1].rate.toFixed(0)} in the ${phRate[1].phase}. ` +
+      `<a href="#"${ddAttr({ kind: 'phase', value: phRate[0].phase, title: `Your ${phRate[0].phase} mistakes` })}>See those moves</a> and step through a few in review.`);
+  const tact = d.themes.find(t => t.theme !== 'positional');
+  if (tact) tips.push(`Your most common tactical slip is <b>${esc(tact.theme)}</b> (${tact.n} times). ` +
+    `<a href="#"${ddAttr({ kind: 'theme', value: tact.theme, title: `Mistakes: ${tact.theme}` })}>See them</a>. Before each move, check what your opponent can capture.`);
+  const lo = d.clock.find(c => c.low === 1), hi = d.clock.find(c => c.low === 0);
+  if (lo && hi && lo.moves >= 20 && per100(lo.bad, lo.moves) > per100(hi.bad, hi.moves) * 1.3)
+    tips.push(`You blunder more when <b>short of time</b>. Try to keep at least a minute in hand.`);
+  if (!d.streak) tips.push(`Do a few <a href="/">drills</a> today to start a streak: short and daily beats long and rare.`);
+  $('focuslist').innerHTML = tips.length ? tips.map(t => `<li>${t}</li>`).join('') : '<li class="muted">Play and review a few more games to get suggestions.</li>';
+
+  $('openings').innerHTML = d.openings.length ? `<table><tr><th>Opening</th><th>As</th><th class="num">Games</th><th class="num">W-D-L</th><th class="num">Score</th></tr>` +
+    d.openings.map(o => `<tr${ddAttr({ kind: 'opening', value: o.opening, color: o.color, title: `${o.opening} as ${o.color}` })}>
+      <td><b>${esc(o.opening)}</b> <a class="muted" href="/?opening=${encodeURIComponent(o.opening)}" title="Drill your mistakes in this opening" style="font-size:12px">drill</a></td><td>${o.color}</td>
+      <td class="num">${o.games}</td><td class="num">${o.win}-${o.draw}-${o.loss}</td><td class="num">${pct(o.score)}</td></tr>`).join('') + '</table>' +
+      '<p class="muted hint">Click a row to see the games.</p>'
+    : '<p class="muted">Not enough games yet (needs 3+ in an opening).</p>';
+
+  const order = ['opening', 'middlegame', 'endgame'];
+  const ph = order.map(k => d.phases.find(p => p.phase === k)).filter(Boolean);
+  $('phases').innerHTML = ph.length ? bars(ph.map(p => ({
+    label: p.phase[0].toUpperCase() + p.phase.slice(1), value: per100(p.bad, p.moves),
+    dd: { kind: 'phase', value: p.phase, title: `Your ${p.phase} mistakes` },
+    tip: `${p.bad} mistakes in ${p.moves} moves over ${p.games} games · average loss ${p.avg_loss} cp per move` })), v => v.toFixed(1))
+    + `<p class="muted">Opening = first 12 moves. Endgame = few pieces left.</p>` : '<p class="muted">No games fully reviewed yet.</p>';
+
+  $('themes').innerHTML = d.themes.length ? bars(d.themes.map(t => ({
+    label: t.theme[0].toUpperCase() + t.theme.slice(1), value: t.n, tip: `${t.n} mistakes or blunders`,
+    dd: { kind: 'theme', value: t.theme, title: `Mistakes: ${t.theme}` } })), v => v)
+    : '<p class="muted">No mistakes found in reviewed games yet.</p>';
+
+  $('clock').innerHTML = (lo || hi) ? bars([
+    hi && { label: '30s or more', value: per100(hi.bad, hi.moves), tip: `${hi.bad} mistakes in ${hi.moves} moves`,
+            dd: { kind: 'clock', value: 'high', title: 'Mistakes with 30s or more on your clock' } },
+    lo && { label: 'Under 30s', value: per100(lo.bad, lo.moves), tip: `${lo.bad} mistakes in ${lo.moves} moves`,
+            dd: { kind: 'clock', value: 'low', title: 'Mistakes with under 30s on your clock' } },
+  ].filter(Boolean), v => v.toFixed(1)) + (lo ? '' : '<p class="muted">You haven\'t been under 30 seconds in a reviewed game.</p>')
+    : '<p class="muted">No clock data yet (Chess.com games include it once reviewed).</p>';
+
+  const maxDay = Math.max(...d.history.map(h => h.total), 1);
+  $('history').innerHTML = !d.history.some(h => h.total) ? '<p class="muted">No drills answered in the last 30 days yet. <a href="/">Start drilling</a>.</p>' : `<div class="days">${d.history.map(h => {
+    const date = new Date(h.day + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return `<div class="day hit ${h.total ? '' : 'none'}" style="height:${100 * h.total / maxDay}%" data-tip="${date}: ${h.total ? `${h.total} drills, ${pct(h.correct / h.total)} right` : 'no drills'}"></div>`;
+  }).join('')}</div><div class="muted" style="display:flex;justify-content:space-between;font-size:12px"><span>30 days ago</span><span>today</span></div>`;
+
+  $('repeats').innerHTML = d.repeats.length ? d.repeats.map(m => `<p style="margin:0 0 10px">
+    <b>×${m.occurrences}</b> as ${m.color}: after <span class="muted">${esc(line(m.line))}</span><br>
+    you played <b>${esc(m.played_san)}</b>, better was <b>${esc(m.best_san)}</b> <span class="muted">[${esc(m.opening || '?')}]</span>
+    <a href="#"${ddAttr({ kind: 'repeat', value: m.id, title: `Games where you played ${m.played_san} here` })}>See the games</a></p>`).join('')
+    : '<p class="muted">None yet: you haven\'t gone wrong in the same position twice. Keep drilling!</p>';
+
+  const reps = await fetch('/api/repertoire').then(r => r.json());
+  $('repertoire').innerHTML = reps.length ? '<table>' + reps.map(r => `<tr class="rep-row">
+    <td>${r.color}</td><td class="muted">${esc(line(r.line))}</td><td><b>${esc(r.move_san)}</b></td>
+    <td><button data-fen="${esc(r.fen)}">Remove</button></td></tr>`).join('') + '</table>'
+    : '<p class="muted">Empty. In game review, use the ★ Repertoire buttons on your moves.</p>';
+}
+$('repertoire').addEventListener('click', async e => {
+  const f = e.target.dataset.fen;
+  if (!f) return;
+  await fetch('/api/repertoire?fen=' + encodeURIComponent(f), { method: 'DELETE' });
+  load();
+});
+load();
+const reopen = new URLSearchParams(location.search).get('dd');  // coming back from review
+if (reopen) try { openDetail(JSON.parse(reopen)); } catch {}
+</script>
+<script src="/static/common.js"></script>
+</body>
+</html>

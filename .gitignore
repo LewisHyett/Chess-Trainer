@@ -1,0 +1,38 @@
+# --- Personal data: never publish ---
+# Your games, analysis, drill history and username live in the database
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# Exported/imported game files
+*.pgn
+# Your Chess.com username for start.bat
+user.txt
+
+# --- Secrets ---
+.env
+.env.*
+*.key
+*.pem
+.claude/settings.local.json
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

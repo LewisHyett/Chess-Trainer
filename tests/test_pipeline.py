@@ -1,0 +1,148 @@
+"""End-to-end test with mocked Chess.com API responses.
+
+Run: python -m tests.test_pipeline   (needs Stockfish installed)
+"""
+import os
+import tempfile
+
+import chess
+
+from fastapi.testclient import TestClient
+
+from trainer import db, fetch
+from trainer.analyse import analyse_games, find_stockfish
+from trainer.report import opening_stats, opening_tree, print_report
+from trainer.server import create_app
+
+USER = "TestPlayer"
+
+
+def pgn(white, black, result, eco, eco_url, moves):
+    return (f'[Event "Live Chess"]\n[Site "Chess.com"]\n[White "{white}"]\n'
+            f'[Black "{black}"]\n[Result "{result}"]\n[ECO "{eco}"]\n'
+            f'[ECOUrl "https://www.chess.com/openings/{eco_url}"]\n\n{moves} {result}\n')
+
+
+BLACKBURNE = ("Italian-Game-Blackburne-Shilling-Gambit-4.Nxe5",
+              "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 "
+              "6. Rf1 Qxe4+ 7. Be2 Nf3#")
+DAMIANO = ("Damiano-Defense-3.Nxe5",
+           "1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 "
+           "7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7")
+QGD = ("Queens-Gambit-Declined-4.Bg5",
+       "1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 7. Bh4 b6")
+
+GAMES = (
+    [("Blackburne", USER, "opp%d" % i, "0-1", "C50", *BLACKBURNE) for i in range(3)]
+    + [("Damiano", "opp%d" % i, USER, "1-0", "C40", *DAMIANO) for i in range(2)]
+    + [("QGD", USER, "opp%d" % i, "1-0", "D53", *QGD) for i in range(3)]
+)
+
+
+class FakeResp:
+    def __init__(self, data):
+        self.data, self.status_code = data, 200
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+def fake_get(url, **kw):
+    if url.endswith("/games/archives"):
+        return FakeResp({"archives": [
+            "https://api.chess.com/pub/player/testplayer/games/2026/10",
+            "https://api.chess.com/pub/player/testplayer/games/2026/11"]})
+    month = url.rsplit("/", 1)[-1]
+    games = []
+    for i, (_, w, b, res, eco, url_slug, moves) in enumerate(GAMES):
+        if (i % 2 == 0) != (month == "10"):
+            continue
+        games.append({
+            "url": f"https://www.chess.com/game/live/{month}{i:04d}",
+            "pgn": pgn(w, b, res, eco, url_slug, moves),
+            "end_time": 1_790_000_000 + i, "time_class": "blitz", "rules": "chess",
+            "white": {"username": w}, "black": {"username": b},
+        })
+    return FakeResp({"games": games})
+
+
+def main():
+    path = os.path.join(tempfile.mkdtemp(), "t.db")
+    conn = db.connect(path)
+    fetch.SESSION.get = fake_get
+    fetch.time.sleep = lambda s: None
+
+    n = fetch.fetch_chesscom(conn, USER)
+    assert n == len(GAMES), n
+    assert fetch.fetch_chesscom(conn, USER) == 0, "re-fetch should add nothing"
+    print(f"fetched {n} games (re-fetch added 0)")
+
+    r = analyse_games(conn, find_stockfish(), depth=10, max_plies=24, progress=None)
+    print("analysis:", r)
+
+    stats = opening_stats(conn, min_games=2)
+    assert stats[0]["opening"].startswith("Italian Game"), stats[0]
+    print_report(conn, min_games=2)
+
+    tree = opening_tree(conn, "white", max_plies=4)
+    assert tree["games"] == 6 and tree["kids"]["e4"]["loss"] == 3, tree
+    assert tree["kids"]["d4"]["kids"]["d5"]["win"] == 3, tree
+
+    cards = {c["played_san"]: dict(c) for c in conn.execute("SELECT * FROM cards")}
+    assert "Nxf7" in cards and cards["Nxf7"]["occurrences"] == 3, cards.keys()
+    assert "f6" in cards and cards["f6"]["color"] == "black"
+
+    client = TestClient(create_app(path))
+    assert client.get("/").status_code == 200
+    card = client.get("/api/next").json()["card"]
+    print("first drill:", card["opening"], "|", card["line"], "| you played", card["played_san"])
+    best = conn.execute("SELECT best_uci FROM cards WHERE id=?", (card["id"],)).fetchone()[0]
+    ok = client.post("/api/answer", json={"card_id": card["id"], "move": best}).json()
+    assert ok["correct"] and ok["interval"] == 1, ok
+    nxt = client.get("/api/next", params={"exclude": card["id"]}).json()["card"]
+    bad = client.post("/api/answer", json={"card_id": nxt["id"], "move": "a2a3"}).json()
+    assert not bad["correct"] and bad["interval"] == 0, bad
+    # Damiano games (as Black) are full of mistakes: review one of those
+    gid = next(g["id"] for g in client.get("/api/games").json() if g["opening"].startswith("Damiano"))
+    rv = client.get("/api/review", params={"id": gid}).json()
+    mine = [m for m in rv["moves"] if m["mine"]]
+    assert mine and all("verdict" in m for m in mine), rv
+    assert all(m["best_san"] and m["phase"] for m in rv["moves"]), rv
+    # opening book: 1.e4 is theory; the Damiano's 2...f6 is named but loses, so still flagged
+    assert rv["moves"][0]["book"] == "King's Pawn Game", rv["moves"][0]
+    f6 = rv["moves"][3]
+    assert f6["san"] == "f6" and f6["book"] and f6["verdict"] in ("mistake", "blunder", "inaccuracy"), f6
+    qgd = next(g["id"] for g in client.get("/api/games").json() if g["opening"].startswith("Queens"))
+    assert all(m["verdict"] in ("book", None) for m in
+               client.get("/api/review", params={"id": qgd}).json()["moves"][:8]), "QGD theory is book"
+    bad = next(m for m in rv["moves"] if m["mine"] and m["verdict"] != "good")
+    assert client.post("/api/cards", json={"game_id": gid, "ply": bad["ply"]}).json()["ok"]
+    rep = client.post("/api/repertoire", json={"game_id": gid, "ply": bad["ply"], "which": "best"}).json()
+    assert rep["san"] == bad["best_san"], rep
+    assert client.get("/api/repertoire").json()[0]["move_san"] == rep["san"]
+    again = client.get("/api/review", params={"id": gid}).json()["moves"]
+    assert again[bad["ply"]]["in_repertoire"], "repertoire flag should mark the position"
+    weak = client.get("/api/weak").json()
+    assert weak["reviewed"] == 2 and weak["phases"] and len(weak["history"]) == 30, weak
+    assert weak["streak"] == 1, weak  # answered two drills today
+    assert client.get("/api/bestmove", params={"fen": chess.STARTING_FEN}).json()["uci"]
+    ex = client.get("/api/lines", params={"fen": chess.STARTING_FEN, "n": 3}).json()
+    assert len(ex["lines"]) == 3 and all(l["san"] and l["pv"] for l in ex["lines"]), ex
+    for page in ("/review", "/weak", "/reps", "/static/vendor/chess.min.js", "/static/openings.json"):
+        assert client.get(page).status_code == 200, page
+
+    # every Opening Reps line must be legal
+    for o in client.get("/static/openings.json").json():
+        b = chess.Board()
+        for san, why in o["moves"]:
+            b.push_san(san)
+            assert why
+    print("stats:", client.get("/api/stats").json())
+    print("\nALL TESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()

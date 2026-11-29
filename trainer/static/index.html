@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opening trainer</title>
+<link rel="stylesheet" href="/static/vendor/chessboard.min.css">
+<link rel="stylesheet" href="/static/common.css">
+<style>
+  :root { --board:min(calc(100vh - 190px), 820px); }  /* step buttons under the board */
+  #board { width:100%; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .line { font-family:ui-monospace, monospace; font-size:14px; word-break:break-word; }
+  #feedback { font-weight:600; min-height:1.5em; margin:12px 0; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .stats { display:flex; gap:10px; margin-top:18px; font-size:13px; color:var(--muted); }
+  .stats div { background:rgba(127,127,127,.1); border-radius:8px; padding:8px 12px; flex:1; }
+  .stats b { display:block; font-size:20px; color:var(--fg); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  details { margin-top:18px; border-top:1px solid #8884; padding-top:12px; }
+  summary { cursor:pointer; color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<nav><a href="/" class="here">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/review?free=1">Analysis board</a><a href="/weak">Weak areas</a></nav>
+<main>
+  <div><div id="board"></div>
+    <p style="display:flex;gap:8px;justify-content:center;align-items:center;margin:10px 0 0">
+      <button id="nav-first" title="Start">⏮</button><button id="nav-prev" title="Back (←)">◀</button>
+      <button id="nav-next" title="Forward (→)">▶</button><button id="nav-last" title="Puzzle position">⏭</button>
+    </p>
+    <p class="muted" id="navlabel" style="text-align:center;margin:6px 0 0"></p>
+  </div>
+  <div class="panel">
+    <h1 id="title">Loading…</h1>
+    <div class="muted" id="subtitle"></div>
+    <p class="line" id="line"></p>
+    <div id="feedback"></div>
+    <div class="row">
+      <button id="hint" title="Highlights the piece to move (H)">💡 Hint</button>
+      <button id="giveup" title="Show the best move (counts as wrong)">Show answer</button>
+      <button id="next" class="primary" hidden>Next position →</button>
+    </div>
+    <div class="stats">
+      <div><b id="s-due">–</b>due today</div>
+      <div><b id="s-session">0/0</b>right this session</div>
+      <div><b id="s-cards">–</b>positions in total</div>
+    </div>
+    <p class="muted" style="margin:18px 0 6px">Only drill one opening (optional)</p>
+    <input id="filter" placeholder="e.g. Caro Kann">
+    <details id="gamesbox">
+      <summary>Your games: download, analyse, import (<span id="s-games">–</span> games)</summary>
+      <p class="muted" style="margin:10px 0 6px">New games are fetched automatically when the trainer starts.</p>
+      <input id="user" placeholder="Chess.com username">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+      <button id="sync">Get new games + analyse</button>
+      <button id="analyse">Analyse only</button>
+      <button id="importBtn">Import PGN file…</button>
+      <input type="file" id="pgnfile" accept=".pgn" hidden>
+    </div>
+    <pre id="joblog" class="muted" style="white-space:pre-wrap;margin:10px 0 0;font-size:13px"></pre>
+    </details>
+  </div>
+</main>
+
+<script src="/static/vendor/jquery.min.js"></script>
+<script src="/static/vendor/chessboard.min.js"></script>
+<script src="/static/vendor/chess.min.js"></script>
+<script>
+let board, game, card = null, shownAt = 0, locked = true, lastId = null;
+let session = { right: 0, total: 0 }, hinted = false;
+let hist = [], pos = 0, puzzle = 0;  // positions you can step through; puzzle = the one to solve
+const $ = id => document.getElementById(id);
+
+function onDragStart(source, piece) {
+  if (locked || !card || pos !== puzzle) return false;
+  const side = card.color === 'white' ? 'w' : 'b';
+  if (piece[0] !== side) return false;
+}
+
+function onDrop(source, target) {
+  const move = game.move({ from: source, to: target, promotion: 'q' });
+  if (move === null) return 'snapback';
+  locked = true;
+  const uci = source + target + (move.promotion || '');
+  submit(uci);
+}
+
+function onSnapEnd() { board.position(game.fen(), false); }  // castling etc., no re-animation
+
+async function submit(uci) {
+  const res = await fetch('/api/answer', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ card_id: card.id, move: uci, elapsed_ms: Date.now() - shownAt, hinted })
+  }).then(r => r.json());
+  session.total++;
+  const when = res.interval === 0 ? 'again today' : `in ${res.interval} day${res.interval > 1 ? 's' : ''}`;
+  clearHint(); $('hint').hidden = $('giveup').hidden = true;
+  if (res.correct) {
+    session.right++;
+    $('feedback').className = 'ok';
+    $('feedback').textContent = `✓ Correct — ${res.best_san}. Next review ${when}.`;
+    hist.push({ fen: game.fen(), label: `${res.best_san} (best move)` });
+    pos = hist.length - 1; showPos(false);
+  } else {
+    $('feedback').className = 'bad';
+    $('feedback').textContent =
+      `✗ The best move was ${res.best_san}. In your game you played ${res.played_san}` +
+      (res.cp_loss ? `, about ${(res.cp_loss / 100).toFixed(1)} pawns worse` : '') + `. This one comes back ${when}.`;
+    // Show the right move on the board; ◀ steps back to the puzzle position
+    game.load(card.fen);
+    const u = res.best_uci;
+    game.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || 'q' });
+    hist.push({ fen: game.fen(), label: `${res.best_san} (best move)` });
+    setTimeout(() => { pos = hist.length - 1; showPos(); }, 600);
+  }
+  $('next').hidden = false;
+  $('next').focus();
+  refreshStats();
+}
+
+async function loadNext() {
+  $('next').hidden = true; $('hint').hidden = $('giveup').hidden = false;
+  $('feedback').textContent = ''; hinted = false; clearHint();
+  const params = new URLSearchParams();
+  if (lastId) params.set('exclude', lastId);
+  if ($('filter').value.trim()) params.set('opening', $('filter').value.trim());
+  const { card: c } = await fetch('/api/next?' + params).then(r => r.json());
+  card = c;
+  if (!card) {
+    $('title').textContent = 'All done for today 🎉';
+    $('subtitle').textContent = 'No drills are due. Try Opening reps, or review a recent game.';
+    $('hint').hidden = $('giveup').hidden = true;
+    $('line').textContent = '';
+    locked = true;
+    return;
+  }
+  lastId = card.id;
+  game = new Chess(card.fen);
+  board.orientation(card.color);
+  hist = [{ fen: 'start', label: 'Starting position' }];
+  const g = new Chess();
+  for (const [i, san] of (card.line ? card.line.split(' ') : []).entries()) {
+    if (!g.move(san)) break;
+    hist.push({ fen: g.fen(), label: `${Math.floor(i / 2) + 1}${i % 2 ? '…' : '.'} ${san}` });
+  }
+  if (hist.length === 1 || hist.at(-1).fen.split(' ')[0] !== card.fen.split(' ')[0])
+    hist.push({ fen: card.fen, label: 'Puzzle position' });
+  puzzle = pos = hist.length - 1;
+  board.position(card.fen, false);
+  showPos(false);
+  $('title').textContent = `You're ${card.color}: find the best move`;
+  $('subtitle').textContent = (card.opening || 'Unknown opening') +
+    (card.occurrences > 1 ? ` · you went wrong here in ${card.occurrences} games` : '') +
+    (card.reps === 0 ? ' · first time drilling this' : '');
+  $('line').textContent = card.line ? formatLine(card.line) : '(starting position)';
+  shownAt = Date.now();
+  locked = false;
+}
+
+function showPos(animate = true) {
+  pos = Math.max(0, Math.min(hist.length - 1, pos));
+  board.position(hist[pos].fen, animate);
+  let label = `${hist[pos].label}  (${pos}/${hist.length - 1})`;
+  if (pos < puzzle && !locked) label += ' — press ⏭ to get back and answer';
+  if (pos === puzzle && !locked) label = 'Your turn — drag a piece';
+  $('navlabel').textContent = label;
+}
+$('nav-first').onclick = () => { pos = 0; showPos(); };
+$('nav-prev').onclick = () => { pos--; showPos(); };
+$('nav-next').onclick = () => { pos++; showPos(); };
+$('nav-last').onclick = () => { pos = puzzle; showPos(); };
+
+function clearHint() { document.querySelectorAll('#board .square-hint').forEach(e => e.classList.remove('square-hint')); }
+$('hint').onclick = () => {
+  if (!card || locked) return;
+  pos = puzzle; showPos(false);
+  const sq = card.hint_from && document.querySelector(`#board .square-${card.hint_from}`);
+  if (!sq) {  // old server without hint_from
+    $('feedback').className = 'bad';
+    $('feedback').textContent = 'Hint unavailable: close the trainer window and open it again to update it.';
+    return;
+  }
+  hinted = true;
+  sq.classList.add('square-hint');
+  $('feedback').className = 'muted';
+  $('feedback').textContent = 'Hint: move the highlighted piece. (A hinted answer comes back sooner.)';
+};
+$('giveup').onclick = () => { if (card && !locked) { locked = true; submit('0000'); } };
+
+function formatLine(line) {
+  const sans = line.split(' ');
+  let out = [];
+  for (let i = 0; i < sans.length; i++) {
+    if (i % 2 === 0) out.push(`${i / 2 + 1}.`);
+    out.push(sans[i]);
+  }
+  return out.join(' ');
+}
+
+async function refreshStats() {
+  const s = await fetch('/api/stats').then(r => r.json());
+  $('s-due').textContent = s.due;
+  $('s-cards').textContent = s.cards;
+  $('s-games').textContent = s.games;
+  $('s-session').textContent = `${session.right}/${session.total}`;
+}
+
+board = Chessboard('board', {
+  draggable: true,
+  pieceTheme: '/static/vendor/pieces/{piece}.png', moveSpeed: 160, snapSpeed: 40, snapbackSpeed: 180, appearSpeed: 120, trashSpeed: 80,
+  onDragStart, onDrop, onSnapEnd
+});
+window.addEventListener('resize', () => board.resize());
+$('next').addEventListener('click', loadNext);
+document.addEventListener('keydown', e => {
+  if (e.target.tagName !== 'INPUT' && e.key === 'ArrowLeft') { pos--; showPos(); }
+  if (e.target.tagName !== 'INPUT' && e.key === 'ArrowRight') { pos++; showPos(); }
+  if ((e.key === 'Enter' || e.key === ' ') && !$('next').hidden) { e.preventDefault(); loadNext(); }
+  if (e.key === 'h' && e.target.tagName !== 'INPUT') $('hint').click();
+});
+let t; $('filter').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { lastId = null; loadNext(); }, 400); });
+async function job(body) {
+  const res = await fetch('/api/job', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('user').value, ...body }) });
+  if (!res.ok) { $('joblog').textContent = (await res.json()).detail; return; }
+  pollJob();
+}
+async function pollJob() {
+  const r = await fetch('/api/job');
+  if (!r.ok) { $('joblog').textContent = 'The trainer is running old code. Close its window and open it again.'; return; }
+  const j = await r.json();
+  if (!$('user').value) $('user').value = j.username || '';
+  $('joblog').textContent = j.log.slice(-6).join('\n');
+  ['sync', 'analyse', 'importBtn'].forEach(id => $(id).disabled = j.running);
+  if (!j.username) $('gamesbox').open = true;  // first run: show where to enter the username
+  if (j.running) setTimeout(pollJob, 1500);
+  else if (j.log.length) { refreshStats(); if (!card) loadNext(); }
+}
+$('sync').onclick = () => job({ action: 'sync' });
+$('analyse').onclick = () => job({ action: 'analyse' });
+$('importBtn').onclick = () => $('pgnfile').click();
+$('pgnfile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f) job({ action: 'import', pgn: await f.text() });
+};
+$('filter').value = new URLSearchParams(location.search).get('opening') || '';  // from Weak areas
+pollJob();
+refreshStats();
+loadNext();
+</script>
+<script src="/static/common.js"></script>
+</body>
+</html>

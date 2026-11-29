@@ -1,0 +1,391 @@
+"""Tiny FastAPI app serving the drill page and a JSON API."""
+import datetime as dt
+import io
+import json
+import os
+import tempfile
+import threading
+from pathlib import Path
+
+import chess
+import chess.pgn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import db, srs
+
+STATIC = Path(__file__).parent / "static"
+
+
+class Job(BaseModel):
+    action: str          # "sync" | "import" | "analyse"
+    username: str = ""
+    pgn: str = ""        # file contents for "import"
+
+
+class MoveRef(BaseModel):
+    game_id: str
+    ply: int
+    which: str = "best"  # repertoire: "best" or "played"
+
+
+class Answer(BaseModel):
+    card_id: int
+    move: str            # UCI, e.g. "e2e4" or "e7e8q"
+    elapsed_ms: int = 0
+    hinted: bool = False  # used the hint: right answers count as "hard"
+
+
+def _stockfish():
+    from .analyse import find_stockfish
+    try:
+        return find_stockfish()
+    except SystemExit as e:  # find_stockfish is CLI-style; don't let it kill the server
+        raise HTTPException(500, str(e))
+
+
+def create_app(db_path: str, autosync: bool = False) -> FastAPI:
+    app = FastAPI(title="Chess opening trainer")
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.middleware("http")
+    async def revalidate(request, call_next):
+        # Pages and scripts change as the app is updated: make browsers re-check
+        # (a cheap 304 when unchanged) so a normal refresh is always enough.
+        resp = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    def conn():
+        return db.connect(db_path)
+
+    from .book import apply_to_reviews
+    apply_to_reviews(conn())  # one-off: older reviews/drills predate the opening book
+
+    @app.get("/reps")
+    def reps_page():
+        return FileResponse(STATIC / "reps.html")
+
+    @app.get("/weak")
+    def weak_page():
+        return FileResponse(STATIC / "weak.html")
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/stats")
+    def stats():
+        c = conn()
+        today = dt.date.today().isoformat()
+        q = lambda sql, *a: c.execute(sql, a).fetchone()[0]
+        return {
+            "games": q("SELECT COUNT(*) FROM games"),
+            "cards": q("SELECT COUNT(*) FROM cards"),
+            "due": q("SELECT COUNT(*) FROM cards WHERE due <= ?", today),
+            "new": q("SELECT COUNT(*) FROM cards WHERE reps = 0 AND lapses = 0"),
+        }
+
+    @app.get("/api/next")
+    def next_card(exclude: int | None = None, opening: str | None = None):
+        c = conn()
+        today = dt.date.today().isoformat()
+        sql = "SELECT * FROM cards WHERE due <= ? AND id != ?"
+        args: list = [today, exclude or -1]
+        if opening:
+            sql += " AND opening LIKE ?"
+            args.append(f"%{opening}%")
+        # Overdue first, then the mistakes you repeat most, then the costliest.
+        sql += " ORDER BY due, occurrences DESC, cp_loss DESC LIMIT 1"
+        row = c.execute(sql, args).fetchone()
+        if row is None and exclude:
+            row = c.execute("SELECT * FROM cards WHERE id = ? AND due <= ?",
+                            (exclude, today)).fetchone()
+        if row is None:
+            return {"card": None}
+        return {"card": {k: row[k] for k in
+                         ("id", "fen", "color", "opening", "line", "occurrences",
+                          "played_san", "reps")} | {"hint_from": row["best_uci"][:2]}}
+
+    @app.post("/api/answer")
+    def answer(a: Answer):
+        c = conn()
+        row = c.execute("SELECT * FROM cards WHERE id = ?", (a.card_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "card not found")
+        accepted = set(json.loads(row["accepted"])) | {row["best_uci"]}
+        correct = a.move in accepted
+        grade = (3 if a.hinted else 5 if a.elapsed_ms < 8000 else 4) if correct else 1
+        new = srs.schedule(dict(row), grade)
+        c.execute("UPDATE cards SET ease=:ease, interval=:interval, reps=:reps, "
+                  "lapses=:lapses, due=:due WHERE id=:id", {**new, "id": a.card_id})
+        c.execute("INSERT INTO drill_log (card_id, day, correct) VALUES (?, ?, ?)",
+                  (a.card_id, dt.date.today().isoformat(), int(correct)))
+        c.commit()
+        return {"correct": correct, "best_san": row["best_san"],
+                "best_uci": row["best_uci"], "played_san": row["played_san"],
+                "cp_loss": row["cp_loss"], "next_due": new["due"],
+                "interval": new["interval"]}
+
+    # One background job at a time (fetching + Stockfish can take minutes).
+    job = {"running": False, "log": []}
+
+    def run_job(j: Job):
+        from .analyse import analyse_games, find_stockfish, review_all
+        from .fetch import fetch_chesscom, import_pgn
+        log = job["log"].append
+        c = db.connect(db_path)  # sqlite connections can't cross threads
+        try:
+            if j.action == "sync":
+                log(f"Downloading new games for {j.username}…")
+                log(f"Chess.com: {fetch_chesscom(c, j.username)} new games")
+            elif j.action == "import":
+                with tempfile.NamedTemporaryFile("w", suffix=".pgn", delete=False,
+                                                 encoding="utf-8") as f:
+                    f.write(j.pgn)
+                try:
+                    log(f"Imported {import_pgn(c, f.name, j.username)} games "
+                        f"(only games where {j.username} is White or Black count)")
+                finally:
+                    os.unlink(f.name)
+            log("Analysing new games with Stockfish…")
+            r = analyse_games(c, find_stockfish(), progress=log)
+            log(f"Opening check: {r['games']} games, {r['mistakes']} new drill positions.")
+            log("Full-game review for the Weak areas page (about 3s a game)…")
+            n = review_all(c, find_stockfish(), progress=log)
+            log(f"Done. {n} games fully reviewed.")
+        except SystemExit as e:  # find_stockfish's "not installed" message
+            log(f"Error: {e}")
+        except Exception as e:
+            log(f"Error: {e!r}")
+        finally:
+            c.close()
+            job["running"] = False
+
+    @app.post("/api/job")
+    def start_job(j: Job):
+        if j.action not in ("sync", "import", "analyse"):
+            raise HTTPException(400, "unknown action")
+        if j.action != "analyse" and not j.username.strip():
+            raise HTTPException(400, "enter your Chess.com username first")
+        if job["running"]:
+            raise HTTPException(409, "a job is already running")
+        j.username = j.username.strip()
+        if j.username:
+            c = conn()
+            db.set_meta(c, "username", j.username)
+            c.commit()
+        job.update(running=True, log=[])
+        threading.Thread(target=run_job, args=(j,), daemon=True).start()
+        return job
+
+    if autosync:
+        @app.on_event("startup")
+        def _autosync():
+            c = conn()
+            last = c.execute("SELECT username FROM games WHERE site = 'chesscom' "
+                             "ORDER BY played_at DESC LIMIT 1").fetchone()
+            user = db.get_meta(c, "username") or (last and last[0])
+            if user:  # quietly fetch + analyse anything new since last time
+                start_job(Job(action="sync", username=user))
+            elif c.execute("SELECT 1 FROM games LIMIT 1").fetchone():
+                start_job(Job(action="analyse"))
+
+    @app.get("/api/job")
+    def job_status():
+        return job | {"username": db.get_meta(conn(), "username", "")}
+
+    @app.get("/review")
+    def review_page():
+        return FileResponse(STATIC / "review.html")
+
+    @app.get("/api/games")
+    def games():
+        rows = conn().execute(
+            "SELECT id, user_color, result, opening, time_class, played_at, pgn, "
+            "(SELECT COUNT(*) FROM mistakes m WHERE m.game_id = g.id) AS mistakes "
+            "FROM games g ORDER BY played_at DESC LIMIT 300").fetchall()
+        out = []
+        for r in rows:
+            h = chess.pgn.read_headers(io.StringIO(r["pgn"]))
+            opp = h.get("Black" if r["user_color"] == "white" else "White", "?")
+            out.append({k: r[k] for k in ("id", "user_color", "result", "opening",
+                                          "time_class", "played_at", "mistakes")}
+                       | {"opponent": opp})
+        return out
+
+    @app.get("/api/weak/detail")
+    def weak_detail(kind: str, value: str = "", color: str = ""):
+        """The games or moves behind one number on the Weak areas page."""
+        from .report import _family
+        c = conn()
+        bad = "e.verdict IN ('mistake', 'blunder')"
+        move_sql = ("SELECT e.game_id, e.ply, e.san, e.best_san, e.verdict, e.loss, e.theme, "
+                    "e.phase, e.clock FROM move_evals e WHERE e.mine = 1 AND {} "
+                    "ORDER BY e.loss DESC")
+        if kind == "opening":
+            ids = [r["id"] for r in c.execute("SELECT id, opening FROM games WHERE user_color = ?",
+                                              (color,)) if _family(r["opening"]) == value]
+            moves = []
+        elif kind == "phase":
+            moves = c.execute(move_sql.format(f"{bad} AND e.phase = ?"), (value,)).fetchall()
+        elif kind == "theme":
+            moves = c.execute(move_sql.format(f"{bad} AND e.theme = ?"), (value,)).fetchall()
+        elif kind == "clock":
+            cond = "e.clock < 30" if value == "low" else "e.clock >= 30"
+            moves = c.execute(move_sql.format(f"{bad} AND {cond}")).fetchall()
+        elif kind == "repeat":
+            card = c.execute("SELECT fen FROM cards WHERE id = ?", (int(value),)).fetchone()
+            epd = " ".join(card["fen"].split()[:4]) if card else ""
+            moves = c.execute("SELECT game_id, ply, played AS san, best AS best_san, "
+                              "'mistake' AS verdict, cp_loss AS loss FROM mistakes WHERE fen = ?",
+                              (epd,)).fetchall()
+        else:
+            raise HTTPException(400, "unknown kind")
+        if kind != "opening":
+            ids = list(dict.fromkeys(m["game_id"] for m in moves))
+        games = {}
+        for r in c.execute(f"SELECT id, user_color, result, opening, played_at, pgn FROM games "
+                           f"WHERE id IN ({','.join('?' * len(ids))})", ids):
+            h = chess.pgn.read_headers(io.StringIO(r["pgn"]))
+            games[r["id"]] = {k: r[k] for k in ("id", "user_color", "result", "opening", "played_at")} | \
+                {"opponent": h.get("Black" if r["user_color"] == "white" else "White", "?")}
+        if kind == "opening":
+            return {"games": sorted(games.values(), key=lambda g: -(g["played_at"] or 0)), "moves": []}
+        return {"games": list(games.values()),
+                "moves": [dict(m) | {"game": games.get(m["game_id"])} for m in moves[:300]]}
+
+    @app.get("/api/review")
+    def review(id: str):
+        from .analyse import review_game
+        c = conn()
+        g = c.execute("SELECT user_color FROM games WHERE id = ?", (id,)).fetchone()
+        if g is None:
+            raise HTTPException(404, "game not found")
+        moves = review_game(c, _stockfish(), id)
+        reps = {r[0] for r in c.execute("SELECT fen FROM repertoire")}
+        before = chess.STARTING_FEN
+        for m in moves:  # flag positions (before the move) already in your repertoire
+            m["in_repertoire"] = " ".join(before.split()[:4]) in reps
+            before = m["fen"]
+        return {"color": g["user_color"], "moves": moves}
+
+    @app.post("/api/cards")
+    def add_card(r: MoveRef):
+        from .analyse import card_from_move
+        card_from_move(conn(), r.game_id, r.ply)
+        return {"ok": True}
+
+    @app.post("/api/repertoire")
+    def add_rep(r: MoveRef):
+        from .analyse import add_repertoire
+        if r.which not in ("best", "played"):
+            raise HTTPException(400, "which must be best or played")
+        return {"san": add_repertoire(conn(), r.game_id, r.ply, r.which)}
+
+    @app.get("/api/repertoire")
+    def list_rep():
+        return [dict(r) for r in conn().execute(
+            "SELECT * FROM repertoire ORDER BY color, line")]
+
+    @app.delete("/api/repertoire")
+    def del_rep(fen: str):
+        c = conn()
+        c.execute("DELETE FROM repertoire WHERE fen = ?", (fen,))
+        c.commit()
+        return {"ok": True}
+
+    @app.get("/api/bestmove")
+    def bestmove(fen: str, depth: int = 12):
+        import chess
+        from .analyse import Evaluator
+        try:
+            board = chess.Board(fen)
+        except ValueError:
+            raise HTTPException(400, "bad FEN")
+        c = conn()
+        ev = Evaluator(c, _stockfish(), min(depth, 18), multipv=1)
+        try:
+            line = ev.lines(board)[0]
+        finally:
+            ev.close()
+            c.commit()
+        if not line["uci"]:
+            return {"uci": None, "san": None, "cp": line["cp"]}
+        return {"uci": line["uci"], "cp": line["cp"],
+                "san": board.san(chess.Move.from_uci(line["uci"]))}
+
+    @app.get("/api/lines")
+    def lines(fen: str, n: int = 3, depth: int = 14, save: bool = True):
+        """Top engine moves for the side to move, for the analysis board."""
+        import chess
+        from .analyse import Evaluator
+        from .book import positions
+        try:
+            board = chess.Board(fen)
+        except ValueError:
+            raise HTTPException(400, "bad FEN")
+        c = conn()
+        ev = Evaluator(c, _stockfish(), min(depth, 18), multipv=max(1, min(n, 5)))
+        ev.want_pv = True
+        ev.store = save
+        try:
+            found = ev.lines(board)
+        finally:
+            ev.close()
+            c.commit()
+        out = []
+        for ln in found:
+            if not ln["uci"]:
+                continue
+            b, pv = board.copy(), []
+            for u in ln.get("pv", [ln["uci"]])[:6]:
+                mv = chess.Move.from_uci(u)
+                if mv not in b.legal_moves:
+                    break
+                pv.append(b.san(mv))
+                b.push(mv)
+            out.append({"uci": ln["uci"], "san": pv[0] if pv else ln["uci"], "pv": " ".join(pv),
+                        "cp": ln["cp"] if board.turn == chess.WHITE else -ln["cp"]})  # White's view
+        book = positions()
+        return {"lines": out, "over": board.is_game_over(),
+                "opening": book.get(board.epd()) or None}
+
+    @app.get("/api/weak")
+    def weak():
+        from .report import opening_stats, repeat_mistakes
+        c = conn()
+        q = lambda sql, *a: [dict(r) for r in c.execute(sql, a)]
+        bad = "verdict IN ('mistake', 'blunder')"
+        today = dt.date.today()
+        days = {r["day"]: r for r in q(
+            "SELECT day, COUNT(*) AS total, SUM(correct) AS correct FROM drill_log "
+            "WHERE day >= ? GROUP BY day", (today - dt.timedelta(days=29)).isoformat())}
+        streak, d = 0, today
+        if d.isoformat() not in days:  # today not drilled yet doesn't break the streak
+            d -= dt.timedelta(days=1)
+        while c.execute("SELECT 1 FROM drill_log WHERE day = ?", (d.isoformat(),)).fetchone():
+            streak += 1
+            d -= dt.timedelta(days=1)
+        return {
+            "openings": opening_stats(c, min_games=3)[:8],
+            "reviewed": q("SELECT COUNT(DISTINCT game_id) AS n FROM move_evals")[0]["n"],
+            "games": q("SELECT COUNT(*) AS n FROM games")[0]["n"],
+            "phases": q(f"SELECT phase, COUNT(DISTINCT game_id) AS games, COUNT(*) AS moves, "
+                        f"SUM({bad}) AS bad, ROUND(AVG(loss)) AS avg_loss FROM move_evals "
+                        f"WHERE mine = 1 AND verdict != 'book' GROUP BY phase"),
+            "themes": q(f"SELECT theme, COUNT(*) AS n FROM move_evals WHERE mine = 1 AND {bad} "
+                        f"GROUP BY theme ORDER BY n DESC"),
+            "clock": q(f"SELECT clock < 30 AS low, COUNT(*) AS moves, SUM({bad}) AS bad "
+                       f"FROM move_evals WHERE mine = 1 AND verdict != 'book' AND clock IS NOT NULL GROUP BY low"),
+            "repeats": repeat_mistakes(c, 10),
+            "history": [{"day": (today - dt.timedelta(days=i)).isoformat(),
+                         **{k: (days.get((today - dt.timedelta(days=i)).isoformat()) or {}).get(k, 0)
+                            for k in ("total", "correct")}} for i in range(29, -1, -1)],
+            "streak": streak,
+        }
+
+    return app

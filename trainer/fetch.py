@@ -1,0 +1,199 @@
+"""Fetch games from Lichess / Chess.com, or import a local PGN file.
+
+Fetching is incremental: the newest timestamp seen per site/user is kept in
+the meta table, so re-running only downloads new games.
+"""
+import hashlib
+import json
+import re
+import time
+
+import chess.pgn
+import requests
+
+USER_AGENT = "chess-opening-trainer/0.1 (personal project)"
+SESSION = requests.Session()
+SESSION.headers["User-Agent"] = USER_AGENT
+
+
+def _result_for(user_color: str, pgn_result: str) -> str | None:
+    if pgn_result == "1/2-1/2":
+        return "draw"
+    if pgn_result == "1-0":
+        return "win" if user_color == "white" else "loss"
+    if pgn_result == "0-1":
+        return "win" if user_color == "black" else "loss"
+    return None  # '*' or unknown -> skip
+
+
+def _insert(conn, row: dict) -> bool:
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO games
+           (id, site, username, user_color, result, eco, opening,
+            time_class, played_at, pgn)
+           VALUES (:id, :site, :username, :user_color, :result, :eco,
+                   :opening, :time_class, :played_at, :pgn)""",
+        row,
+    )
+    return cur.rowcount == 1
+
+
+# --------------------------------------------------------------------------
+# Lichess: https://lichess.org/api#tag/Games/operation/apiGamesUser
+# --------------------------------------------------------------------------
+def fetch_lichess(conn, username: str, token: str | None = None,
+                  max_games: int | None = None, perf: str | None = None) -> int:
+    from .db import get_meta, set_meta
+
+    meta_key = f"lichess_since:{username.lower()}"
+    since = get_meta(conn, meta_key)
+    params = {"opening": "true", "pgnInJson": "true", "moves": "true",
+              "tags": "true", "clocks": "false", "evals": "false"}
+    if since:
+        params["since"] = int(since) + 1
+    if max_games:
+        params["max"] = max_games
+    if perf:
+        params["perfType"] = perf  # e.g. "blitz,rapid"
+
+    headers = {"Accept": "application/x-ndjson"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    url = f"https://lichess.org/api/games/user/{username}"
+    added, newest = 0, int(since or 0)
+    with SESSION.get(url, params=params, headers=headers, stream=True,
+                     timeout=60) as resp:
+        resp.raise_for_status()
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            g = json.loads(line)
+            if g.get("variant", "standard") != "standard":
+                continue
+            if g.get("status") in ("aborted", "noStart", "unknownFinish"):
+                continue
+            white = g["players"]["white"].get("user", {}).get("name", "")
+            color = "white" if white.lower() == username.lower() else "black"
+            winner = g.get("winner")
+            result = "draw" if winner is None else ("win" if winner == color else "loss")
+            opening = g.get("opening") or {}
+            created_ms = g.get("createdAt", 0)
+            newest = max(newest, created_ms)
+            added += _insert(conn, {
+                "id": f"lichess:{g['id']}",
+                "site": "lichess",
+                "username": username,
+                "user_color": color,
+                "result": result,
+                "eco": opening.get("eco"),
+                "opening": opening.get("name"),
+                "time_class": g.get("speed"),
+                "played_at": created_ms // 1000,
+                "pgn": g["pgn"],
+            })
+    if newest:
+        set_meta(conn, meta_key, newest)
+    conn.commit()
+    return added
+
+
+# --------------------------------------------------------------------------
+# Chess.com: https://www.chess.com/news/view/published-data-api
+# --------------------------------------------------------------------------
+def _chesscom_opening(pgn: str) -> tuple[str | None, str | None]:
+    eco = re.search(r'\[ECO "([^"]+)"\]', pgn)
+    url = re.search(r'\[ECOUrl "[^"]*/openings/([^"]+)"\]', pgn)
+    name = None
+    if url:
+        # "Sicilian-Defense-Najdorf-Variation-6.Be3" -> "Sicilian Defense Najdorf Variation"
+        slug = re.sub(r"-\d+\..*$", "", url.group(1))
+        name = slug.replace("-", " ")
+    return (eco.group(1) if eco else None), name
+
+
+def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:
+    from .db import get_meta, set_meta
+
+    user = username.lower()
+    meta_key = f"chesscom_last_archive:{user}"
+    last_archive = get_meta(conn, meta_key)
+
+    resp = SESSION.get(f"https://api.chess.com/pub/player/{user}/games/archives",
+                       timeout=30)
+    resp.raise_for_status()
+    archives = resp.json().get("archives", [])
+    if last_archive:
+        # Re-fetch the last month seen (it may have grown) and anything newer.
+        archives = [a for a in archives if a >= last_archive]
+    if max_months:
+        archives = archives[-max_months:]
+
+    added = 0
+    for archive in archives:
+        r = SESSION.get(archive, timeout=60)
+        if r.status_code == 429:  # be polite: back off and retry once
+            time.sleep(5)
+            r = SESSION.get(archive, timeout=60)
+        r.raise_for_status()
+        for g in r.json().get("games", []):
+            if g.get("rules") != "chess" or "pgn" not in g:
+                continue
+            color = "white" if g["white"]["username"].lower() == user else "black"
+            res = re.search(r'\[Result "([^"]+)"\]', g["pgn"])
+            result = _result_for(color, res.group(1) if res else "*")
+            if result is None:
+                continue
+            eco, name = _chesscom_opening(g["pgn"])
+            added += _insert(conn, {
+                "id": f"chesscom:{g['url'].rsplit('/', 1)[-1]}",
+                "site": "chesscom",
+                "username": username,
+                "user_color": color,
+                "result": result,
+                "eco": eco,
+                "opening": name,
+                "time_class": g.get("time_class"),
+                "played_at": g.get("end_time"),
+                "pgn": g["pgn"],
+            })
+        set_meta(conn, meta_key, archive)
+        conn.commit()
+        time.sleep(0.5)  # Chess.com asks for serial, unhurried requests
+    return added
+
+
+# --------------------------------------------------------------------------
+# Local PGN import (useful for OTB games, other sites, or testing offline)
+# --------------------------------------------------------------------------
+def import_pgn(conn, path: str, username: str) -> int:
+    added = 0
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        while (game := chess.pgn.read_game(fh)) is not None:
+            h = game.headers
+            if h.get("White", "").lower() == username.lower():
+                color = "white"
+            elif h.get("Black", "").lower() == username.lower():
+                color = "black"
+            else:
+                continue
+            result = _result_for(color, h.get("Result", "*"))
+            if result is None:
+                continue
+            exporter = chess.pgn.StringExporter(headers=True, variations=False,
+                                                comments=False)
+            pgn = game.accept(exporter)
+            added += _insert(conn, {
+                "id": "pgn:" + hashlib.sha1(pgn.encode()).hexdigest()[:16],
+                "site": "pgn",
+                "username": username,
+                "user_color": color,
+                "result": result,
+                "eco": h.get("ECO"),
+                "opening": h.get("Opening"),
+                "time_class": h.get("TimeControl"),
+                "played_at": None,
+                "pgn": pgn,
+            })
+    conn.commit()
+    return added
