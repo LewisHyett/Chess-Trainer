@@ -16,9 +16,10 @@ Get the latest version from the [Releases page](https://github.com/LewisHyett/Ch
   and open it. The first time, macOS blocks it: go to **System Settings → Privacy & Security**
   and click **Open Anyway**.
 
-Stockfish is included, so there's nothing else to install. To publish a new version,
-push a tag such as `v1.0.0`; [.github/workflows/release.yml](.github/workflows/release.yml)
-builds both downloads and creates the release.
+Stockfish is included, so there's nothing else to install. Every push to `main` that
+changes code builds both downloads and publishes a new release (`v1.0.N`), see
+[.github/workflows/release.yml](.github/workflows/release.yml). Pushing your own tag
+such as `v2.0.0` releases under that name instead.
 
 ## Run from source
 
