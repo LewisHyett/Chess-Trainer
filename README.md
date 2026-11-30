@@ -61,10 +61,11 @@ If Stockfish isn't on your PATH (common on Windows), point to it:
 
 ## Windows app
 
-Run **`build.bat`** once. It makes `dist\Chess Trainer.exe`, a single file you can
-copy anywhere and double-click: the trainer opens in its own window, no browser or
-Python needed. Stockfish must still be installed. Without building, double-click
-`ChessTrainer.pyw` (needs `pip install pywebview`).
+Download **ChessTrainer-Windows.exe** from the Releases page (see Download above):
+a single file you can copy anywhere and double-click. The trainer opens in its own
+window, with Stockfish included. To build your own, click "Run workflow" on the
+repository's Actions tab and download the files from that run. Without building,
+double-click `ChessTrainer.pyw` (needs `pip install pywebview`).
 
 On Windows the app and the browser version share one database,
 `%LOCALAPPDATA%\ChessTrainer\trainer.db` (an old `trainer.db` in the project folder is

@@ -60,16 +60,15 @@ class Evaluator:
     def __init__(self, conn, engine_path: str, depth: int, multipv: int = 3,
                  threads: int = 2, hash_mb: int = 128):
         self.conn, self.depth, self.multipv = conn, depth, multipv
-        # No console window per engine start (the Windows app has no console to share)
-        no_window = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        self.engine = chess.engine.SimpleEngine.popen_uci(engine_path, **no_window)
-        self.engine.configure({"Threads": threads, "Hash": hash_mb})
+        self.engine_args = engine_path, {"Threads": threads, "Hash": hash_mb}
+        self.engine = None    # started on the first cache miss
         self.hits = self.misses = 0
         self.want_pv = False  # review asks for the engine line; old cache entries lack it
         self.store = True     # False: analyse without saving (free analysis board)
 
     def close(self):
-        self.engine.quit()
+        if self.engine:
+            self.engine.quit()
 
     def lines(self, board: chess.Board) -> list[dict]:
         """Top moves for the side to move: [{"uci": str, "cp": int}, ...]."""
@@ -90,6 +89,12 @@ class Evaluator:
                 return cached
 
         self.misses += 1
+        if self.engine is None:
+            path, options = self.engine_args
+            # No console window per engine start (the Windows app has no console to share)
+            no_window = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+            self.engine = chess.engine.SimpleEngine.popen_uci(path, **no_window)
+            self.engine.configure(options)
         infos = self.engine.analyse(board, chess.engine.Limit(depth=self.depth),
                                     multipv=self.multipv)
         out = []
@@ -103,20 +108,23 @@ class Evaluator:
             self.conn.execute(
                 "INSERT OR REPLACE INTO evals(fen, depth, lines) VALUES (?, ?, ?)",
                 (key, self.depth, json.dumps(out)))
+            # save now: holding the write lock for a whole game blocks drill answers
+            self.conn.commit()
         return out
 
 
 def _upsert_card(conn, board, color, best_uci, accepted, played_san, cp_loss,
-                 opening, line_san):
+                 opening, line_san, seen=1):
+    """seen=1: the mistake happened in a game (counts as a repeat); 0: added by hand."""
     best_san = board.san(chess.Move.from_uci(best_uci))
     today = dt.date.today().isoformat()
     existing = conn.execute("SELECT id, cp_loss FROM cards WHERE fen = ?",
                             (board.fen(),)).fetchone()
     if existing:
         conn.execute(
-            "UPDATE cards SET occurrences = occurrences + 1, "
+            "UPDATE cards SET occurrences = occurrences + ?, "
             "cp_loss = MAX(cp_loss, ?), due = MIN(due, ?) WHERE id = ?",
-            (cp_loss, today, existing["id"]))  # repeat mistake -> due again now
+            (seen, cp_loss, today, existing["id"]))  # repeat mistake -> due again now
     else:
         conn.execute(
             """INSERT INTO cards (fen, color, best_uci, best_san, accepted,
@@ -352,12 +360,12 @@ def card_from_move(conn, game_id: str, ply: int) -> None:
                      (game_id, ply)).fetchone()
     board, line, g = position_at(conn, game_id, ply)
     _upsert_card(conn, board, g["user_color"], m["best_uci"], [m["best_uci"]],
-                 m["san"], m["loss"], g["opening"], line)
+                 m["san"], m["loss"], g["opening"], line, seen=0)
     conn.commit()
 
 
-def _repertoire_card(conn, board, color, uci, played_san, opening, line):
-    _upsert_card(conn, board, color, uci, [uci], played_san, 0, opening, line)
+def _repertoire_card(conn, board, color, uci, played_san, opening, line, seen=1):
+    _upsert_card(conn, board, color, uci, [uci], played_san, 0, opening, line, seen)
     conn.execute("UPDATE cards SET best_uci = ?, best_san = ?, accepted = ? WHERE fen = ?",
                  (uci, board.san(chess.Move.from_uci(uci)), json.dumps([uci]), board.fen()))
 
@@ -372,7 +380,7 @@ def add_repertoire(conn, game_id: str, ply: int, which: str) -> str:
     san = board.san(chess.Move.from_uci(uci))
     conn.execute("INSERT OR REPLACE INTO repertoire VALUES (?, ?, ?, ?, ?)",
                  (board.epd(), g["user_color"], uci, san, " ".join(line)))
-    _repertoire_card(conn, board, g["user_color"], uci, m["san"], g["opening"], line)
+    _repertoire_card(conn, board, g["user_color"], uci, m["san"], g["opening"], line, seen=0)
     conn.commit()
     return san
 

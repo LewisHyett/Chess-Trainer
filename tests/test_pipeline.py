@@ -1,7 +1,8 @@
 """End-to-end test with mocked Chess.com API responses.
 
-Run: python -m tests.test_pipeline   (needs Stockfish installed)
+Run: python -m tests.test_pipeline   (needs Stockfish installed and pip install httpx2)
 """
+import json
 import os
 import tempfile
 
@@ -69,7 +70,44 @@ def fake_get(url, **kw):
     return FakeResp({"games": games})
 
 
+class FakeLichess:
+    """Fake Lichess stream: honours since, sort and max like the real API."""
+    def __init__(self, params):
+        created = [1_000, 2_000, 3_000]
+        created = [c for c in created if c >= params.get("since", 0)]
+        if params.get("sort") != "dateAsc":
+            created.reverse()
+        self.lines = [json.dumps({
+            "id": f"g{c}", "createdAt": c, "speed": "blitz", "winner": "white",
+            "players": {"white": {"user": {"name": USER}}, "black": {"user": {"name": "opp"}}},
+            "pgn": f'[White "{USER}"]\n[Black "opp"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n',
+        }).encode() for c in created][:params.get("max")]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def raise_for_status(self):
+        pass
+
+    def iter_lines(self):
+        return iter(self.lines)
+
+
+def check_lichess_cap():
+    """--max-games must not skip games: two capped runs get all three."""
+    conn = db.connect(os.path.join(tempfile.mkdtemp(), "l.db"))
+    fetch.SESSION.get = lambda url, params, **kw: FakeLichess(params)
+    assert fetch.fetch_lichess(conn, USER, max_games=2) == 2
+    assert fetch.fetch_lichess(conn, USER, max_games=2) == 1, "capped run skipped a game"
+    assert fetch.fetch_lichess(conn, USER, max_games=2) == 0
+    print("lichess: capped runs fetched every game")
+
+
 def main():
+    check_lichess_cap()
     path = os.path.join(tempfile.mkdtemp(), "t.db")
     conn = db.connect(path)
     fetch.SESSION.get = fake_get
@@ -119,9 +157,13 @@ def main():
     assert all(m["verdict"] in ("book", None) for m in
                client.get("/api/review", params={"id": qgd}).json()["moves"][:8]), "QGD theory is book"
     bad = next(m for m in rv["moves"] if m["mine"] and m["verdict"] != "good")
+    fen = rv["moves"][bad["ply"] - 1]["fen"] if bad["ply"] else chess.STARTING_FEN
+    seen = lambda: (conn.execute("SELECT occurrences FROM cards WHERE fen = ?", (fen,)).fetchone() or [0])[0]
+    before = seen()
     assert client.post("/api/cards", json={"game_id": gid, "ply": bad["ply"]}).json()["ok"]
     rep = client.post("/api/repertoire", json={"game_id": gid, "ply": bad["ply"], "which": "best"}).json()
     assert rep["san"] == bad["best_san"], rep
+    assert seen() == (before or 1), "adding a card by hand is not a repeat mistake"
     assert client.get("/api/repertoire").json()[0]["move_san"] == rep["san"]
     again = client.get("/api/review", params={"id": gid}).json()["moves"]
     assert again[bad["ply"]]["in_repertoire"], "repertoire flag should mark the position"

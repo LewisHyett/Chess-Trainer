@@ -47,7 +47,8 @@ def fetch_lichess(conn, username: str, token: str | None = None,
 
     meta_key = f"lichess_since:{username.lower()}"
     since = get_meta(conn, meta_key)
-    params = {"opening": "true", "pgnInJson": "true", "moves": "true",
+    # oldest first: with --max-games the next run carries on where this one stopped
+    params = {"opening": "true", "pgnInJson": "true", "moves": "true", "sort": "dateAsc",
               "tags": "true", "clocks": "false", "evals": "false"}
     if since:
         params["since"] = int(since) + 1

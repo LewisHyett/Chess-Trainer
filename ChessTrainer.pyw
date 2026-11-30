@@ -1,7 +1,7 @@
 """Desktop version: runs the trainer's local server and shows it in its own window.
 
 Double-click this file (needs `pip install -r requirements.txt pywebview`),
-or build a standalone .exe with build.bat.
+or get the built .exe from the Releases page (built by .github/workflows/release.yml).
 """
 import ctypes
 import json

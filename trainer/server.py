@@ -348,7 +348,6 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
 
     @app.get("/api/bestmove")
     def bestmove(fen: str, depth: int = 12):
-        import chess
         from .analyse import Evaluator
         try:
             board = chess.Board(fen)
@@ -369,7 +368,6 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
     @app.get("/api/lines")
     def lines(fen: str, n: int = 3, depth: int = 14, save: bool = True):
         """Top engine moves for the side to move, for the analysis board."""
-        import chess
         from .analyse import Evaluator
         from .book import positions
         try:
