@@ -106,12 +106,27 @@ def check_lichess_cap():
     print("lichess: capped runs fetched every game")
 
 
+def check_chesscom_cap():
+    """A capped first sync downloads and analyses only the newest games."""
+    conn = db.connect(os.path.join(tempfile.mkdtemp(), "c.db"))
+    assert fetch.fetch_chesscom(conn, USER, max_games=3) == 3
+    ids = {r[0] for r in conn.execute("SELECT id FROM games")}
+    assert ids == {"chesscom:110007", "chesscom:110005", "chesscom:110003"}, ids
+    assert analyse_games(conn, find_stockfish(), depth=8, newest=2, progress=None)["games"] == 2
+    left = [r[0] for r in conn.execute("SELECT id FROM games WHERE analysed = 0")]
+    assert left == ["chesscom:110003"], left
+    # later syncs add every new game; the newest month is read again in full
+    assert fetch.fetch_chesscom(conn, USER, max_games=3) == 1
+    print("chess.com: capped sync kept the newest games")
+
+
 def main():
     check_lichess_cap()
-    path = os.path.join(tempfile.mkdtemp(), "t.db")
-    conn = db.connect(path)
     fetch.SESSION.get = fake_get
     fetch.time.sleep = lambda s: None
+    check_chesscom_cap()
+    path = os.path.join(tempfile.mkdtemp(), "t.db")
+    conn = db.connect(path)
 
     n = fetch.fetch_chesscom(conn, USER)
     assert n == len(GAMES), n

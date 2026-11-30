@@ -18,12 +18,18 @@ from pydantic import BaseModel
 from . import db, srs
 
 STATIC = Path(__file__).parent / "static"
+DEFAULT_MAX_GAMES = 600  # ~30 minutes of analysis on a first sync
+
+
+def _max_games(c) -> int:
+    return int(db.get_meta(c, "max_games", DEFAULT_MAX_GAMES))
 
 
 class Job(BaseModel):
     action: str          # "sync" | "import" | "analyse"
     username: str = ""
     pgn: str = ""        # file contents for "import"
+    max_games: int | None = None  # use only your newest N games (0 = all); None = keep the saved setting
 
 
 class MoveRef(BaseModel):
@@ -163,10 +169,11 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         from .fetch import fetch_chesscom, import_pgn
         log = job["log"].append
         c = db.connect(db_path)  # sqlite connections can't cross threads
+        cap = _max_games(c) or None
         try:
             if j.action == "sync":
                 log(f"Downloading new games for {j.username}…")
-                log(f"Chess.com: {fetch_chesscom(c, j.username)} new games")
+                log(f"Chess.com: {fetch_chesscom(c, j.username, max_games=cap)} new games")
             elif j.action == "import":
                 with tempfile.NamedTemporaryFile("w", suffix=".pgn", delete=False,
                                                  encoding="utf-8") as f:
@@ -177,10 +184,10 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
                 finally:
                     os.unlink(f.name)
             log("Analysing new games with Stockfish…")
-            r = analyse_games(c, find_stockfish(), progress=log)
+            r = analyse_games(c, find_stockfish(), newest=cap, progress=log)
             log(f"Opening check: {r['games']} games, {r['mistakes']} new drill positions.")
             log("Full-game review for the Weak areas page (about 3s a game)…")
-            n = review_all(c, find_stockfish(), progress=log)
+            n = review_all(c, find_stockfish(), newest=cap, progress=log)
             log(f"Done. {n} games fully reviewed.")
         except SystemExit as e:  # find_stockfish's "not installed" message
             log(f"Error: {e}")
@@ -198,11 +205,15 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
             raise HTTPException(400, "enter your Chess.com username first")
         if job["running"]:
             raise HTTPException(409, "a job is already running")
+        if j.max_games is not None and j.max_games < 0:
+            raise HTTPException(400, "the number of games can't be negative")
         j.username = j.username.strip()
+        c = conn()
         if j.username:
-            c = conn()
             db.set_meta(c, "username", j.username)
-            c.commit()
+        if j.max_games is not None:
+            db.set_meta(c, "max_games", j.max_games)
+        c.commit()
         job.update(running=True, log=[])
         threading.Thread(target=run_job, args=(j,), daemon=True).start()
         return job
@@ -226,7 +237,9 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
             sf = bool(find_stockfish())
         except SystemExit:
             sf = False
-        return job | {"username": db.get_meta(conn(), "username", ""), "stockfish": sf}
+        c = conn()
+        return job | {"username": db.get_meta(c, "username", ""), "stockfish": sf,
+                      "max_games": _max_games(c)}
 
     @app.get("/review")
     def review_page():

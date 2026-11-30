@@ -61,6 +61,9 @@
       <summary>Your games: download, analyse, import (<span id="s-games">–</span> games)</summary>
       <p class="muted" style="margin:10px 0 6px">New games are fetched automatically when the trainer starts.</p>
       <input id="user" placeholder="Chess.com username">
+      <label class="muted" style="display:block;margin-top:8px">Use your newest
+        <input id="maxgames" type="number" min="0" step="50" style="width:6em"> games
+        <span title="Analysis takes about 3 seconds a game. 0 = every game.">(0 = all)</span></label>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
       <button id="sync">Get new games + analyse</button>
       <button id="analyse">Analyse only</button>
@@ -290,7 +293,7 @@ document.addEventListener('keydown', e => {
 let t; $('filter').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { lastId = null; loadNext(); }, 400); });
 async function job(body) {
   const res = await fetch('/api/job', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: $('user').value, ...body }) });
+    body: JSON.stringify({ username: $('user').value, max_games: Math.max(0, +$('maxgames').value || 0), ...body }) });
   if (!res.ok) { $('joblog').textContent = (await res.json()).detail; return; }
   pollJob();
 }
@@ -299,6 +302,7 @@ async function pollJob() {
   if (!r.ok) { $('joblog').textContent = 'The trainer is running old code. Close its window and open it again.'; return; }
   const j = await r.json();
   if (!$('user').value) $('user').value = j.username || '';
+  if ($('maxgames').value === '') $('maxgames').value = j.max_games;
   $('joblog').textContent = j.log.slice(-6).join('\n');
   ['sync', 'analyse', 'importBtn'].forEach(id => $(id).disabled = j.running);
   if (!j.username) $('gamesbox').open = true;  // first run: show where to enter the username

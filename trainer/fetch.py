@@ -143,7 +143,9 @@ def tidy_existing_names(conn) -> None:
     conn.commit()
 
 
-def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:
+def fetch_chesscom(conn, username: str, max_months: int | None = None,
+                   max_games: int | None = None) -> int:
+    """max_games caps the first download to your newest games; later runs add every new game."""
     from .db import get_meta, set_meta
 
     user = username.lower()
@@ -159,15 +161,25 @@ def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:
         archives = [a for a in archives if a >= last_archive]
     if max_months:
         archives = archives[-max_months:]
+    capped = bool(max_games and not last_archive)
+    if capped:  # newest month first, stop once there are enough games
+        archives = archives[::-1]
 
-    added = 0
+    added = kept = 0
     for archive in archives:
+        if capped and kept >= max_games:
+            break
         r = SESSION.get(archive, timeout=60)
         if r.status_code == 429:  # be polite: back off and retry once
             time.sleep(5)
             r = SESSION.get(archive, timeout=60)
         r.raise_for_status()
-        for g in r.json().get("games", []):
+        games = r.json().get("games", [])
+        if capped:
+            games.sort(key=lambda g: -(g.get("end_time") or 0))
+        for g in games:
+            if capped and kept >= max_games:
+                break
             if g.get("rules") != "chess" or "pgn" not in g:
                 continue
             color = "white" if g["white"]["username"].lower() == user else "black"
@@ -175,6 +187,7 @@ def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:
             result = _result_for(color, res.group(1) if res else "*")
             if result is None:
                 continue
+            kept += 1
             eco, name = _chesscom_opening(g["pgn"])
             added += _insert(conn, {
                 "id": f"chesscom:{g['url'].rsplit('/', 1)[-1]}",
@@ -188,7 +201,8 @@ def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:
                 "played_at": g.get("end_time"),
                 "pgn": g["pgn"],
             })
-        set_meta(conn, meta_key, archive)
+        # capped: next run carries on from the newest month (archives[0] after the flip)
+        set_meta(conn, meta_key, archives[0] if capped else archive)
         conn.commit()
         time.sleep(0.5)  # Chess.com asks for serial, unhurried requests
     return added

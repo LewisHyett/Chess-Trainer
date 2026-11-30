@@ -21,6 +21,8 @@ from .book import DUBIOUS_CP, book_names, is_book_move
 
 CLAMP = 1000
 MATE = 10000
+# Newest games first; imported PGN games have no date and count as newest
+NEWEST_FIRST = "played_at IS NULL DESC, played_at DESC, rowid DESC"
 
 
 def _bundled_stockfish() -> str | None:
@@ -327,11 +329,13 @@ def review_game(conn, engine_path: str, game_id: str, depth: int = 12) -> list[d
     return out
 
 
-def review_all(conn, engine_path: str, progress=print) -> int:
-    """Full review of every game not yet reviewed (feeds the Weak areas page)."""
+def review_all(conn, engine_path: str, newest: int | None = None, progress=print) -> int:
+    """Full review of every game not yet reviewed (feeds the Weak areas page).
+    newest: only look at your newest N games."""
     ids = [r[0] for r in conn.execute(
-        "SELECT id, pgn FROM games WHERE id NOT IN (SELECT DISTINCT game_id FROM move_evals) "
-        "ORDER BY played_at DESC")
+        f"SELECT id, pgn FROM games WHERE id NOT IN (SELECT DISTINCT game_id FROM move_evals) "
+        f"AND id IN (SELECT id FROM games ORDER BY {NEWEST_FIRST} LIMIT ?) ORDER BY {NEWEST_FIRST}",
+        (newest or -1,))
         # games that ended before a move (e.g. instant resign) never get rows: skip them
         if (g := chess.pgn.read_game(io.StringIO(r[1]))) and g.next()]
     for i, gid in enumerate(ids, 1):
@@ -388,10 +392,12 @@ def add_repertoire(conn, game_id: str, ply: int, which: str) -> str:
 def analyse_games(conn, engine_path: str, depth: int = 14, max_plies: int = 24,
                   threshold: int = 80, accept_margin: int = 30,
                   lost_cutoff: int = 250,
-                  limit: int | None = None, progress=print) -> dict:
+                  newest: int | None = None, progress=print) -> dict:
+    """newest: only analyse your newest N games (LIMIT -1 = no limit)."""
     games = conn.execute(
-        "SELECT * FROM games WHERE analysed = 0 ORDER BY played_at "
-        + (f"LIMIT {int(limit)}" if limit else "")).fetchall()
+        f"SELECT * FROM games WHERE analysed = 0 AND id IN "
+        f"(SELECT id FROM games ORDER BY {NEWEST_FIRST} LIMIT ?) ORDER BY played_at",
+        (newest or -1,)).fetchall()
     if not games:
         return {"games": 0, "mistakes": 0}
 

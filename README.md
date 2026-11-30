@@ -76,7 +76,9 @@ are stored there too.
 
 Double-click **`Open trainer.bat`** (or run `python -m trainer serve`). The browser
 opens by itself, and new Chess.com games are fetched and analysed in the background
-each time it starts. The pages:
+each time it starts. Analysis takes about 3 seconds a game, so only your newest 600
+games are used: change this under "Your games" on the Drills page (0 = every game).
+The pages:
 
 ### Drills
 

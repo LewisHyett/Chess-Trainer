@@ -32,7 +32,7 @@ def _analyse(conn, a):
     sf = find_stockfish(a.stockfish)
     r = analyse_games(conn, sf, depth=a.depth, max_plies=a.plies,
                       threshold=a.threshold, lost_cutoff=a.lost_cutoff,
-                      limit=a.limit)
+                      newest=a.limit)
     print(f"Analysed {r['games']} games, found {r['mistakes']} opening mistakes")
 
 
@@ -59,7 +59,7 @@ def main(argv=None):
                         help="centipawn loss that counts as a mistake")
         sp.add_argument("--lost-cutoff", type=int, default=250,
                         help="ignore positions where you're already down this many cp")
-        sp.add_argument("--limit", type=int, help="analyse at most N games")
+        sp.add_argument("--limit", type=int, help="only analyse your newest N games")
 
     fetch_args(sub.add_parser("fetch", help="download games"))
 
