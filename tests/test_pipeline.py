@@ -229,7 +229,10 @@ def main():
     qgd = next(o for n, o in ops.items() if n.startswith("Queen's Gambit Declined"))
     assert qgd["games"] == 3 and qgd["win"] == 3 and qgd["moves"].startswith("d4 d5 c4 e6"), qgd
     assert ops["King's Pawn Game"]["games"] == 3, ops.keys()
-    for page in ("/review", "/weak", "/reps", "/tree", "/static/vendor/chess.min.js", "/static/openings.json"):
+    td = client.get("/api/today").json()
+    assert td["games"] == 8 and td["done_today"] == 2 and td["streak"] == 1 and td["latest"]["opponent"], td
+    assert td["worst"] is None or td["worst"]["games"] >= 5, td
+    for page in ("/review", "/weak", "/reps", "/tree", "/today", "/static/vendor/chess.min.js", "/static/openings.json"):
         assert client.get(page).status_code == 200, page
 
     # every Opening Reps line must be legal

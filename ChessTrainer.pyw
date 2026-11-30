@@ -63,7 +63,7 @@ def main():
         size = json.loads(SIZE_FILE.read_text())
     except (OSError, ValueError):
         size = {"width": 1400, "height": 900}
-    win = webview.create_window(TITLE, f"http://127.0.0.1:{port}",
+    win = webview.create_window(TITLE, f"http://127.0.0.1:{port}/today",
                                 width=size["width"], height=size["height"], min_size=(800, 600))
 
     def remember_size():

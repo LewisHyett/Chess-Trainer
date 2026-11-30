@@ -21,6 +21,16 @@ STATIC = Path(__file__).parent / "static"
 DEFAULT_MAX_GAMES = 600  # ~30 minutes of analysis on a first sync
 
 
+def _streak(c, today: dt.date) -> int:
+    """Days in a row with drills, ending today (or yesterday if today isn't drilled yet)."""
+    drilled = lambda d: c.execute("SELECT 1 FROM drill_log WHERE day = ?", (d.isoformat(),)).fetchone()
+    d = today if drilled(today) else today - dt.timedelta(days=1)
+    n = 0
+    while drilled(d):
+        n, d = n + 1, d - dt.timedelta(days=1)
+    return n
+
+
 def _max_games(c) -> int:
     return int(db.get_meta(c, "max_games", DEFAULT_MAX_GAMES))
 
@@ -86,6 +96,35 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
     @app.get("/weak")
     def weak_page():
         return FileResponse(STATIC / "weak.html")
+
+    @app.get("/today")
+    def today_page():
+        return FileResponse(STATIC / "today.html")
+
+    @app.get("/api/today")
+    def today():
+        """Everything the Today page shows: drills left, what's next, your weakest opening, latest game."""
+        from .report import opening_stats
+        c, day = conn(), dt.date.today()
+        q = lambda sql, *a: c.execute(sql, a).fetchone()[0]
+        latest = c.execute("SELECT id, user_color, result, opening, played_at, pgn FROM games "
+                           "ORDER BY played_at DESC LIMIT 1").fetchone()
+        if latest:
+            h = chess.pgn.read_headers(io.StringIO(latest["pgn"]))
+            latest = {k: latest[k] for k in ("id", "user_color", "result", "opening", "played_at")} |                 {"opponent": h.get("Black" if latest["user_color"] == "white" else "White", "?"),
+                 "reviewed": bool(q("SELECT COUNT(*) FROM move_evals WHERE game_id = ?", latest["id"]))}
+        worst = opening_stats(c, min_games=5)
+        return {
+            "games": q("SELECT COUNT(*) FROM games"),
+            "due": q("SELECT COUNT(*) FROM cards WHERE due <= ?", day.isoformat()),
+            "done_today": q("SELECT COUNT(*) FROM drill_log WHERE day = ?", day.isoformat()),
+            "streak": _streak(c, day),
+            "next": [dict(r) for r in c.execute(
+                "SELECT opening, occurrences, reps FROM cards WHERE due <= ? "
+                "ORDER BY due, occurrences DESC, cp_loss DESC LIMIT 4", (day.isoformat(),))],
+            "worst": worst[0] if worst else None,
+            "latest": latest,
+        }
 
     @app.get("/tree")
     def tree_page():
@@ -584,12 +623,6 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         days = {r["day"]: r for r in q(
             "SELECT day, COUNT(*) AS total, SUM(correct) AS correct FROM drill_log "
             "WHERE day >= ? GROUP BY day", (today - dt.timedelta(days=29)).isoformat())}
-        streak, d = 0, today
-        if d.isoformat() not in days:  # today not drilled yet doesn't break the streak
-            d -= dt.timedelta(days=1)
-        while c.execute("SELECT 1 FROM drill_log WHERE day = ?", (d.isoformat(),)).fetchone():
-            streak += 1
-            d -= dt.timedelta(days=1)
         return {
             "openings": opening_stats(c, min_games=3)[:8],
             "reviewed": q("SELECT COUNT(DISTINCT game_id) AS n FROM move_evals")[0]["n"],
@@ -605,7 +638,7 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
             "history": [{"day": (today - dt.timedelta(days=i)).isoformat(),
                          **{k: (days.get((today - dt.timedelta(days=i)).isoformat()) or {}).get(k, 0)
                             for k in ("total", "correct")}} for i in range(29, -1, -1)],
-            "streak": streak,
+            "streak": _streak(c, today),
         }
 
     return app

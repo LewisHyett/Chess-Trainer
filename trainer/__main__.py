@@ -117,7 +117,7 @@ def main(argv=None):
         url = f"http://{a.host}:{a.port}"
         print(f"Trainer running at {url}  (close this window to stop)")
         if not a.no_browser:
-            threading.Timer(1.5, webbrowser.open, (url,)).start()
+            threading.Timer(1.5, webbrowser.open, (url + "/today",)).start()
         uvicorn.run(create_app(a.db, autosync=True), host=a.host, port=a.port, log_level="warning")
 
 

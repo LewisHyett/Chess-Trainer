@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="icon" href="/static/icon.ico">
+<style>
+  main.wide { display:block; max-width:1100px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; align-items:start; }
+  .big { grid-column:1 / -1; display:flex; align-items:center; gap:22px; flex-wrap:wrap; }
+  .big .grow { flex:1; min-width:200px; }
+  h2 { font-size:17px; margin:0 0 6px; }
+  .ring { width:96px; height:96px; border-radius:50%; flex:none; display:grid; place-items:center;
+          background:conic-gradient(#257de0 calc(var(--p) * 1%), rgba(127,127,127,.18) 0); }
+  .ring span { width:74px; height:74px; border-radius:50%; background:var(--card); display:grid; place-items:center;
+               font-weight:700; font-size:18px; }
+  .q { display:flex; justify-content:space-between; gap:10px; font-size:14px; padding:7px 0; border-bottom:1px solid #8882; }
+  .pill { font-size:12px; padding:1px 8px; border-radius:9px; background:rgba(198,40,40,.12); color:var(--bad); white-space:nowrap; }
+  .panel a.btn { margin:10px 0 0; }
+  .big a.btn { font-size:16px; padding:8px 18px; background:#257de0; color:#fff; margin:0; }
+  .res { font-weight:700; } .win { color:var(--ok); } .loss { color:var(--bad); }
+</style>
+</head>
+<body>
+<nav><a href="/today" class="here">Today</a><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
+<main class="wide"><div class="cards" id="cards"><p class="muted">Loading…</p></div></main>
+<script src="/static/common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const GOAL = 20;  // same daily goal as the Drills page
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+async function load() {
+  const [d] = await Promise.all([fetch('/api/today').then(r => r.json()), store.ready]);
+  if (!d.games) {
+    $('cards').innerHTML = `<div class="panel big"><div class="grow"><h2>Welcome! Let's get your games</h2>
+      <div class="muted">Enter your Chess.com username on the Drills page. Positions where you went wrong turn into drills.</div></div>
+      <a class="btn" href="/">Get started →</a></div>`;
+    return;
+  }
+  const done = Math.min(d.done_today, GOAL), left = Math.max(0, GOAL - d.done_today);
+  const today = new Date().toLocaleDateString('en-CA');
+  const repsDue = Object.entries(store.data).filter(([k, v]) => /^reps:.*:due$/.test(k) && v <= today).length;
+  const goalText = !d.due ? 'No drills due. Nice work.'
+    : left ? `${plural(left, 'drill')} to reach today's goal · ${d.due} due in total`
+    : `Goal done 🎉 · ${d.due} more due if you want to keep going`;
+  const w = d.worst, g = d.latest;
+  $('cards').innerHTML = `
+    <div class="panel big">
+      <div class="ring" style="--p:${100 * done / GOAL}"><span>${done}/${GOAL}</span></div>
+      <div class="grow"><h2>Today's drills</h2><div class="muted">${goalText}${d.streak ? ` · 🔥 ${d.streak}-day streak` : ''}</div></div>
+      ${d.due ? `<a class="btn" href="/">${d.done_today ? 'Continue' : 'Start'} →</a>` : ''}
+    </div>
+    <div class="panel"><h2>Up next</h2>${d.next.length ? d.next.map(c => `<div class="q"><span>${esc(c.opening || 'Unknown opening')}</span>
+      ${c.occurrences > 1 ? `<span class="pill">${c.occurrences}× wrong</span>` : c.reps === 0 ? '<span class="muted">new</span>' : ''}</div>`).join('')
+      : '<p class="muted">Nothing due right now.</p>'}</div>
+    <div class="panel"><h2>Opening reps</h2><p class="muted">${repsDue ? `${plural(repsDue, 'line')} due for review.` : 'No lines due. Learn a new one?'}</p>
+      <a class="btn" href="/reps">${repsDue ? 'Practise' : 'Open reps'} →</a></div>
+    ${w ? `<div class="panel"><h2>Biggest leak</h2><p class="muted"><b style="color:var(--fg)">${esc(w.opening)}</b> as ${w.color}:
+      you scored ${Math.round(100 * w.score)}% in ${w.games} games.</p>
+      <a class="btn" href="/?opening=${encodeURIComponent(w.opening)}">Drill it →</a><a class="btn" href="/tree?color=${w.color}">Opening tree →</a></div>` : ''}
+    ${g ? `<div class="panel"><h2>Latest game</h2><p class="muted"><span class="res ${g.result}">${g.result[0].toUpperCase() + g.result.slice(1)}</span>
+      vs ${esc(g.opponent)} as ${g.user_color}${g.played_at ? ` · ${new Date(g.played_at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}<br>${esc(g.opening || '')}</p>
+      <a class="btn" href="/review?game=${encodeURIComponent(g.id)}">${g.reviewed ? 'See the review' : 'Review it'} →</a></div>` : ''}`;
+}
+load();
+</script>
+</body>
+</html>
