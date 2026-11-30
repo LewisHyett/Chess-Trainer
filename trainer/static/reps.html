@@ -94,6 +94,7 @@
         <button id="back" title="All openings">☰</button>
         <select id="opselect" aria-label="Opening"></select>
         <button id="flip" title="Play the other side">as <span id="sidelabel"></span> ⇄</button>
+        <button id="unrep" hidden title="Remove this line from your repertoire">🗑</button>
       </div>
       <div class="tabs" role="tablist">
         <button id="m-learn" role="tab">Learn<small id="n-learn"></small></button>
@@ -215,6 +216,7 @@ async function open(id, s) {
   showTrainer(true);
   $('opselect').value = op.id;
   $('sidelabel').textContent = side === 'white' ? 'White' : 'Black';
+  $('unrep').hidden = !op.mine;
   board.orientation(side);
   mode = isLearned() ? 'practice' : 'learn';
   info = null; $('gamesinfo').hidden = true;
@@ -518,6 +520,13 @@ $('m-practice').onclick = () => { mode = 'practice'; startRep({}); };
 $('m-side').onclick = startSideline;
 $('restart').onclick = () => startRep();
 $('back').onclick = showPicker;
+$('unrep').onclick = async () => {
+  if (!op.mine || !confirm(`Remove "${op.name}" from your repertoire?
+Its drill positions stay in Drills (remove them there if you like).`)) return;
+  const q = new URLSearchParams({ color: op.side, moves: op.moves.map(m => m[0]).join(' ') });
+  await fetch('/api/repertoire/line?' + q, { method: 'DELETE' });
+  location.href = '/reps';
+};
 $('flip').onclick = () => open(op.id, side === 'white' ? 'black' : 'white');
 $('opselect').onchange = e => open(e.target.value);
 $('oplist').addEventListener('click', e => { const r = e.target.closest('.op'); if (r) open(r.dataset.id); });

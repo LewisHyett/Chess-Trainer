@@ -2,12 +2,17 @@
 import os
 import shutil
 import sqlite3
+import sys
 from pathlib import Path
 
-# One database for the browser version and the Windows app. On Windows it lives in
-# the user's profile (the app's folder may be read-only); elsewhere in the current folder.
-DEFAULT_DB = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ChessTrainer" / "trainer.db"
-              if os.name == "nt" else Path("trainer.db"))
+# One database for the browser version and the desktop app. On Windows and macOS it lives
+# in the user's profile (the app's own folder may be read-only); elsewhere in the current folder.
+if os.name == "nt":
+    DEFAULT_DB = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ChessTrainer" / "trainer.db"
+elif sys.platform == "darwin":
+    DEFAULT_DB = Path.home() / "Library" / "Application Support" / "ChessTrainer" / "trainer.db"
+else:
+    DEFAULT_DB = Path("trainer.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (

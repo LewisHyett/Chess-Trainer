@@ -1,0 +1,115 @@
+# Builds ready-to-run downloads with Stockfish included:
+#   Windows: ChessTrainer-Windows.exe  (one file, double-click)
+#   macOS:   ChessTrainer-macOS.zip    (Chess Trainer.app, Apple Silicon)
+# Push a tag like v1.0.0 to build and publish a GitHub release.
+# "Run workflow" on the Actions tab builds the same files without releasing
+# (download them from the run's Artifacts to try them).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON: "3.12"
+  # Stockfish (GPLv3) is downloaded from its official release and checked against these hashes.
+  SF_TAG: sf_19
+  SF_WIN_SHA256: 3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7
+  SF_MAC_SHA256: a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+
+      - name: Download Stockfish
+        shell: bash
+        run: |
+          curl -sSfLo sf.zip "https://github.com/official-stockfish/Stockfish/releases/download/$SF_TAG/stockfish-windows-x86-64-universal.zip"
+          echo "$SF_WIN_SHA256  sf.zip" | sha256sum -c -
+          unzip -q sf.zip -d sf
+          mkdir bundle
+          mv sf/stockfish/stockfish-windows-x86-64-universal.exe bundle/stockfish.exe
+          mv sf/stockfish/Copying.txt bundle/Stockfish-COPYING.txt
+          printf 'uci\nquit\n' | bundle/stockfish.exe | grep -q uciok
+
+      - name: Build
+        shell: bash
+        run: |
+          python -m pip install -r requirements.txt pywebview pyinstaller
+          python -m PyInstaller --noconfirm --onefile --windowed --name "Chess Trainer" \
+            --icon trainer/static/icon.ico \
+            --add-data "trainer/static;trainer/static" \
+            --add-data "trainer/book;trainer/book" \
+            --add-binary "bundle/stockfish.exe;stockfish" \
+            --add-data "bundle/Stockfish-COPYING.txt;stockfish" \
+            ChessTrainer.pyw
+          mv "dist/Chess Trainer.exe" ChessTrainer-Windows.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ChessTrainer-Windows.exe
+
+  macos:
+    runs-on: macos-latest  # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+
+      - name: Download Stockfish
+        run: |
+          curl -sSfLo sf.tar.gz "https://github.com/official-stockfish/Stockfish/releases/download/$SF_TAG/stockfish-macos-universal.tar.gz"
+          echo "$SF_MAC_SHA256  sf.tar.gz" | shasum -a 256 -c -
+          tar -xzf sf.tar.gz
+          mkdir bundle
+          mv stockfish/stockfish-macos-universal bundle/stockfish
+          mv stockfish/Copying.txt bundle/Stockfish-COPYING.txt
+          chmod +x bundle/stockfish
+          printf 'uci\nquit\n' | bundle/stockfish | grep -q uciok
+
+      - name: Build
+        run: |
+          python -m pip install -r requirements.txt pywebview pyinstaller pillow
+          python -m PyInstaller --noconfirm --onedir --windowed --name "Chess Trainer" \
+            --icon trainer/static/icon.ico \
+            --add-data "trainer/static:trainer/static" \
+            --add-data "trainer/book:trainer/book" \
+            --add-binary "bundle/stockfish:stockfish" \
+            --add-data "bundle/Stockfish-COPYING.txt:stockfish" \
+            ChessTrainer.pyw
+          ditto -c -k --keepParent "dist/Chess Trainer.app" ChessTrainer-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ChessTrainer-macOS.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ChessTrainer-Windows.exe ChessTrainer-macOS.zip \
+            --title "Chess Trainer $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md --generate-notes

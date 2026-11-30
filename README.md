@@ -6,7 +6,23 @@ your browser.
 
 ![Game review: a mistake explained, with best-move arrow, eval graph and clocks](docs/images/review.png)
 
-## What you need
+## Download (no setup)
+
+Get the latest version from the [Releases page](https://github.com/LewisHyett/Chess-Trainer/releases/latest):
+
+- **Windows:** `ChessTrainer-Windows.exe`. Double-click it. If Windows says "Windows protected
+  your PC", click **More info → Run anyway** (the app isn't code-signed).
+- **Mac (Apple Silicon):** `ChessTrainer-macOS.zip`. Unzip, drag **Chess Trainer** to Applications
+  and open it. The first time, macOS blocks it: go to **System Settings → Privacy & Security**
+  and click **Open Anyway**.
+
+Stockfish is included, so there's nothing else to install. To publish a new version,
+push a tag such as `v1.0.0`; [.github/workflows/release.yml](.github/workflows/release.yml)
+builds both downloads and creates the release.
+
+## Run from source
+
+### What you need
 
 - **Python 3.10+**
 - **Stockfish** (free chess engine)

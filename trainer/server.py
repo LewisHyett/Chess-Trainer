@@ -316,6 +316,24 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
             raise HTTPException(400, "which must be best or played")
         return {"san": add_repertoire(conn(), r.game_id, r.ply, r.which)}
 
+    @app.delete("/api/cards")
+    def del_card(id: int):
+        c = conn()
+        c.execute("DELETE FROM cards WHERE id = ?", (id,))
+        c.commit()
+        return {"ok": True}
+
+    @app.delete("/api/repertoire/line")
+    def del_rep_line(color: str, moves: str):
+        """Remove a rep line built from your repertoire: every ★ move along it."""
+        line, c = moves.split(), conn()
+        for r in c.execute("SELECT fen, line, move_san FROM repertoire WHERE color = ?", (color,)).fetchall():
+            mv = (r["line"] or "").split() + [r["move_san"]]
+            if line[:len(mv)] == mv:
+                c.execute("DELETE FROM repertoire WHERE fen = ?", (r["fen"],))
+        c.commit()
+        return {"ok": True}
+
     @app.get("/api/repertoire")
     def list_rep():
         return [dict(r) for r in conn().execute(

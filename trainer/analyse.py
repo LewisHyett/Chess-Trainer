@@ -11,6 +11,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 
 import chess
 import chess.engine
@@ -22,7 +23,18 @@ CLAMP = 1000
 MATE = 10000
 
 
+def _bundled_stockfish() -> str | None:
+    """Stockfish shipped inside the release build (see .github/workflows/release.yml)."""
+    base = getattr(sys, "_MEIPASS", None)
+    for name in ("stockfish.exe", "stockfish"):
+        if base and os.path.isfile(p := os.path.join(base, "stockfish", name)):
+            return p
+    return None
+
+
 def find_stockfish(explicit: str | None = None) -> str:
+    if explicit is None and (bundled := _bundled_stockfish()):
+        return bundled
     for cand in (explicit, shutil.which("stockfish"), "/usr/games/stockfish",
                  "/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"):
         if cand and shutil.which(cand):

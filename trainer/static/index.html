@@ -47,6 +47,7 @@
       <button id="hint" title="Highlights the piece to move (H)">💡 Hint</button>
       <button id="giveup" title="Show the best move (counts as wrong)">Show answer</button>
       <button id="next" class="primary" hidden>Next position →</button>
+      <button id="remove" hidden title="Delete this drill position; it won't come back" style="margin-left:auto">🗑 Remove drill</button>
     </div>
     <div class="stats">
       <div><b id="s-goal">–</b>today's goal</div>
@@ -162,7 +163,7 @@ async function loadNext() {
     locked = true;
     return;
   }
-  $('next').hidden = true; $('hint').hidden = $('giveup').hidden = false;
+  $('next').hidden = true; $('hint').hidden = $('giveup').hidden = false; $('remove').hidden = true;
   answer = [];
   $('feedback').textContent = ''; hinted = false; clearHint();
   const params = new URLSearchParams();
@@ -189,6 +190,7 @@ async function loadNext() {
     return;
   }
   lastId = card.id;
+  $('remove').hidden = false;
   game = new Chess(card.fen);
   board.orientation(card.color);
   hist = [{ fen: 'start', label: 'Starting position' }];
@@ -242,6 +244,14 @@ $('hint').onclick = () => {
   sq.classList.add('square-hint');
   $('feedback').className = 'muted';
   $('feedback').textContent = 'Hint: move the highlighted piece. (A hinted answer comes back sooner.)';
+};
+$('remove').onclick = async () => {
+  if (!card || !confirm(`Remove this drill for good?
+${card.opening || ''}: you played ${card.played_san}.`)) return;
+  await fetch('/api/cards?id=' + card.id, { method: 'DELETE' });
+  card = null; lastId = null;
+  await refreshStats();
+  loadNext();
 };
 $('giveup').onclick = () => { if (card && !locked) { locked = true; submit('0000'); } };
 
