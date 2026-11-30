@@ -27,6 +27,10 @@
   .wdl i { display:block; } .w { background:#2e7d32; } .d { background:#999; } .l { background:#c62828; }
   .good { color:var(--ok); font-weight:600; } .poor { color:var(--bad); font-weight:600; }
   .name { color:var(--muted); font-size:13px; }
+  #find { margin-bottom:6px; }
+  #found { margin:0 0 10px; max-height:300px; overflow:auto; }
+  #found button { display:flex; width:100%; gap:10px; text-align:left; border:0; border-bottom:1px solid #8882; border-radius:0; }
+  #found button span:first-child { flex:1; }
 </style>
 </head>
 <body>
@@ -35,7 +39,10 @@
   <div><div id="board"></div></div>
   <div class="panel">
     <div class="sides"><button data-side="white">You play White</button><button data-side="black">You play Black</button>
-      <button id="back" title="Back one move (←)" style="margin-left:auto">◀ Back</button></div>
+      <button id="back" title="Back one move (←)" style="margin-left:auto">◀ Back</button>
+      <a class="btn" id="analyse" title="Explore this position with Stockfish" style="margin:0;align-self:center">🔍 Open in analysis</a></div>
+    <input id="find" placeholder="Find an opening you've played, e.g. Caro-Kann" autocomplete="off">
+    <div id="found"></div>
     <p id="path"></p>
     <h2 id="title"></h2>
     <p class="muted" id="summary"></p>
@@ -66,6 +73,7 @@ async function show() {
   document.querySelectorAll('.sides [data-side]').forEach(b => b.classList.toggle('on', b.dataset.side === side));
   board.orientation(side);
   $('back').disabled = !line.length;
+  $('analyse').href = `/review?free=1&color=${side}&moves=${encodeURIComponent(line.join(' '))}`;
   $('path').innerHTML = `<a data-n="0"${line.length ? '' : ' class="cur"'}>Start</a> ` + line.map((s, i) =>
     (i % 2 ? '' : `<span class="muted">${num(i)}</span>`) + `<a data-n="${i + 1}"${i === line.length - 1 ? ' class="cur"' : ''}>${esc(s)}</a>`).join(' ');
   const want = side + line.join(' ');
@@ -91,9 +99,31 @@ async function show() {
 $('next').addEventListener('click', e => { const tr = e.target.closest('tr[data-san]'); if (tr) { line.push(tr.dataset.san); show(); } });
 $('next').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-san]'); if (tr && e.key === 'Enter') { line.push(tr.dataset.san); show(); } });
 $('path').addEventListener('click', e => { const a = e.target.closest('a[data-n]'); if (a) { line = line.slice(0, +a.dataset.n); show(); } });
-document.querySelectorAll('.sides [data-side]').forEach(b => b.onclick = () => { side = b.dataset.side; line = []; show(); });
+document.querySelectorAll('.sides [data-side]').forEach(b => b.onclick = () => { side = b.dataset.side; line = []; show(); findOpenings(); });
+
+// find an opening by name: every named book position your games passed through
+const openings = {};
+const words = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+async function findOpenings() {
+  const want = words($('find').value);
+  if (!want) { $('found').innerHTML = ''; return; }
+  const s = side;
+  openings[s] ??= await fetch(`/api/tree/openings?color=${s}`).then(r => r.json());
+  if (s !== side || want !== words($('find').value)) return;  // changed meanwhile
+  const hits = openings[s].filter(o => want.split(' ').every(w => words(o.name).includes(w))).slice(0, 15);
+  $('found').innerHTML = hits.length ? hits.map(o => `<button data-moves="${esc(o.moves)}"><span>${esc(o.name)}</span>` +
+    `<span class="muted">${o.games} game${o.games > 1 ? 's' : ''}</span>${scored(o)}</button>`).join('')
+    : `<p class="muted">None of your games as ${side} reached an opening called that.</p>`;
+}
+let findTimer;
+$('find').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(findOpenings, 150); });
+$('found').addEventListener('click', e => {
+  const b = e.target.closest('button[data-moves]');
+  if (b) { line = b.dataset.moves.split(' '); $('find').value = ''; $('found').innerHTML = ''; show(); }
+});
 $('back').onclick = () => { line.pop(); show(); };
 document.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' && line.length && e.target.tagName !== 'INPUT') { line.pop(); show(); } });
+$('find').addEventListener('keydown', e => { if (e.key === 'Enter') $('found').querySelector('button')?.click(); });
 show();
 </script>
 </body>

@@ -381,7 +381,7 @@ $('actions').addEventListener('click', async e => {
 function shownFen() { return cur >= moves.length ? moves.at(-1).fen : cur <= 0 ? START : moves[cur - 1].fen; }
 let lastEval = 0;
 // Analysis board: an empty game from the start position, nothing saved
-function startFree() {
+function startFree(line = [], color = 'white') {
   stopPlay(false);
   moves = []; cur = -1; gameId = null; curGame = null;
   $('picker').hidden = true; $('chosen').hidden = true; $('ctx').hidden = true;
@@ -389,8 +389,13 @@ function startFree() {
   document.querySelectorAll('#graph + p').forEach(e => e.hidden = true);
   $('gamenav').style.display = 'none'; $('gamenote').hidden = true; $('graph').style.display = 'none';  // no game here
   document.querySelectorAll('.player').forEach(e => e.innerHTML = '');
-  board.orientation('white');
+  board.orientation(color);
   play = { game: new Chess(), thinking: false, explore: true, free: true, hist: [], sans: [] };
+  for (const san of line) {  // e.g. a line from the Opening tree
+    const before = play.game.fen();
+    if (!play.game.move(san)) break;
+    play.hist.push(before); play.sans.push(san);
+  }
   explore();
 }
 function startExplore() {
@@ -415,7 +420,7 @@ async function explore() {
   $('undo').onclick = () => { if (!p.hist.length) return; g.load(p.hist.pop()); p.sans.pop(); explore(); };
   if (p.free) {
     $('flipbtn').onclick = () => { board.flip(); setEvalBar(lastEval); drawArrows(); highlightLast(...lastHL); };
-    $('resetbtn').onclick = startFree;
+    $('resetbtn').onclick = () => startFree();
   } else {
     $('stopplay').onclick = () => stopPlay(true);
   }
@@ -555,7 +560,7 @@ $('ctxnext').onclick = () => openItem(ctx.i + 1);
 loadGames().then(async () => {
   const qs = new URLSearchParams(location.search);
   if (qs.get('play') && qs.get('fen')) return startPlayFrom(qs.get('fen'), qs.get('color') === 'black' ? 'black' : 'white');
-  if (qs.get('free')) return startFree();
+  if (qs.get('free')) return startFree((qs.get('moves') || '').split(' ').filter(Boolean), qs.get('color') === 'black' ? 'black' : 'white');
   const from = new URLSearchParams(location.search).get('from');
   if (from) try { await loadCtx(JSON.parse(from)); } catch {}
   const g = new URLSearchParams(location.search).get('game');  // links from the Weak areas page

@@ -225,6 +225,10 @@ def main():
     t = client.get("/api/tree", params={"color": "white", "moves": "d4"}).json()
     assert not t["yours"] and t["kids"][0]["san"] == "d5" and t["kids"][0]["opening"], t
     assert client.get("/api/tree", params={"color": "white", "moves": "e5"}).status_code == 400
+    ops = {o["name"]: o for o in client.get("/api/tree/openings", params={"color": "white"}).json()}
+    qgd = next(o for n, o in ops.items() if n.startswith("Queen's Gambit Declined"))
+    assert qgd["games"] == 3 and qgd["win"] == 3 and qgd["moves"].startswith("d4 d5 c4 e6"), qgd
+    assert ops["King's Pawn Game"]["games"] == 3, ops.keys()
     for page in ("/review", "/weak", "/reps", "/tree", "/static/vendor/chess.min.js", "/static/openings.json"):
         assert client.get(page).status_code == 200, page
 

@@ -511,6 +511,44 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
                 "yours": (len(line) % 2 == 0) == (color == "white"),  # whose move comes next
                 "kids": sorted(kids.values(), key=lambda k: -k["games"])}
 
+    book_cache: dict[str, list[tuple[int, str]]] = {}
+
+    def game_book(gid: str, pgn: str) -> list[tuple[int, str]]:
+        """(ply, name) for every named book position this game passed through."""
+        if gid not in book_cache:
+            from .book import positions
+            book, b, out = positions(), chess.Board(), []
+            for i, san in enumerate(game_sans(gid, pgn)):
+                b.push_san(san)
+                name = book.get(b.epd())
+                if name is None:  # left the book
+                    break
+                if name:
+                    out.append((i + 1, name))
+            book_cache[gid] = out
+        return book_cache[gid]
+
+    @app.get("/api/tree/openings")
+    def tree_openings(color: str):
+        """Named openings your games as `color` reached, with your results and the usual moves."""
+        found: dict[str, dict] = {}
+        for r in conn().execute("SELECT id, pgn, result FROM games WHERE user_color = ?", (color,)):
+            sans, first = game_sans(r["id"], r["pgn"]), {}
+            for ply, name in game_book(r["id"], r["pgn"]):
+                first.setdefault(name, ply)  # a name can span several moves: count the game once
+            for name, ply in first.items():
+                e = found.setdefault(name, {"name": name, "games": 0, "win": 0, "draw": 0,
+                                            "loss": 0, "lines": {}})
+                e["games"] += 1
+                e[r["result"]] += 1
+                line = " ".join(sans[:ply])
+                e["lines"][line] = e["lines"].get(line, 0) + 1
+        out = []
+        for e in found.values():
+            e["moves"] = max(e.pop("lines").items(), key=lambda kv: kv[1])[0]  # most common move order
+            out.append(e)
+        return sorted(out, key=lambda e: -e["games"])
+
     @app.get("/api/reps/mine")
     def reps_mine():
         """Your repertoire (★ moves from game review) as rep lines."""
