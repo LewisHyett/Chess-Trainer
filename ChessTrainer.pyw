@@ -57,6 +57,8 @@ def main():
     exe, pending = Path(sys.executable), {}
     def check_update():
         app.state.update_note, pending["new"] = update.download(exe)
+        if pending["new"]:  # the menu bar's "Update now" closes the window and restarts
+            app.state.update_now = lambda: (pending.update(restart=True), win.destroy())
     threading.Thread(target=check_update, daemon=True).start()
 
     try:
@@ -75,7 +77,7 @@ def main():
     webview.start()
     server.should_exit = True
     if pending.get("new"):
-        update.swap_on_exit(pending["new"], exe)
+        update.swap_on_exit(pending["new"], exe, restart=pending.get("restart", False))
 
 
 if __name__ == "__main__":

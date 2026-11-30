@@ -51,11 +51,13 @@ def download(exe: Path, current: str | None = VERSION) -> tuple[str, Path | None
         return "", None
 
 
-def swap_on_exit(new: Path, exe: Path) -> None:
-    """Move `new` over `exe` once this process has exited (retries for about a minute)."""
+def swap_on_exit(new: Path, exe: Path, restart: bool = False) -> None:
+    """Move `new` over `exe` once this app has closed and let go of the file
+    (retries for about 5 minutes), then open it again if `restart`."""
+    then = f'(start "" "{exe}" & exit /b)' if restart else "exit /b"
     bat = Path(tempfile.gettempdir()) / "chesstrainer-update.bat"
-    bat.write_text("@echo off\r\nfor /l %%i in (1,1,60) do (\r\n"
-                   f'  move /y "{new}" "{exe}" >nul 2>&1 && exit /b\r\n'
+    bat.write_text("@echo off\r\nfor /l %%i in (1,1,300) do (\r\n"
+                   f'  move /y "{new}" "{exe}" >nul 2>&1 && {then}\r\n'
                    "  ping -n 2 127.0.0.1 >nul\r\n)\r\n")
     subprocess.Popen(["cmd", "/c", str(bat)], close_fds=True,
                      creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)

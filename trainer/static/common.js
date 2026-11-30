@@ -106,6 +106,11 @@ window.sfx = kind => {
         pill.title = 'Fetching and analysing games in the background. Pages fill in as it goes.';
       } else {
         pill.textContent = wasRunning ? '✓ Games up to date' : (j.update || '');
+        if (j.update_ready && !wasRunning) {
+          pill.innerHTML = '<button id="updatebtn" class="primary" style="padding:3px 10px;font-size:13px">⟳ Update now</button>';
+          pill.title = (j.update || '') + ' Click to restart into it.';
+          updatebtn.onclick = () => { pill.textContent = 'Restarting…'; fetch('/api/update', { method: 'POST' }); };
+        }
       }
       wasRunning = j.running;
       setTimeout(poll, j.running ? 2000 : 15000);

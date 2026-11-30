@@ -284,7 +284,16 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         from .version import VERSION
         return job | {"username": db.get_meta(c, "username", ""), "stockfish": sf,
                       "max_games": _max_games(c), "version": VERSION,
-                      "update": getattr(app.state, "update_note", "")}
+                      "update": getattr(app.state, "update_note", ""),
+                      "update_ready": hasattr(app.state, "update_now")}
+
+    @app.post("/api/update")
+    def update_now():
+        """Close the desktop app and restart into the downloaded version."""
+        if not hasattr(app.state, "update_now"):
+            raise HTTPException(404, "no update downloaded")
+        app.state.update_now()
+        return {"ok": True}
 
     @app.get("/review")
     def review_page():
