@@ -1,5 +1,5 @@
 [
-  {"id": "italian", "name": "Italian Game (Giuoco Pianissimo)", "side": "white", "moves": [
+  {"id": "italian", "name": "Italian Game (Giuoco Pianissimo)", "side": "white", "plan": "Slow manoeuvring: bring the knight round with Nf1 and Ng3 to eye f5, then strike with d4 when it's ready or gain queenside space with b4. Keep your bishop on the a2–g8 diagonal.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and the light-squared bishop."],
     ["e5", "Black claims an equal share of the centre."],
     ["Nf3", "Develops with tempo by attacking the e5 pawn."],
@@ -21,7 +21,7 @@
     ["Nbd2", "Last minor piece out. It goes on to f1 and g3 to support the kingside."],
     ["Re8", "Rook to the e-file to support e5."]
   ]},
-  {"id": "ruy", "name": "Ruy Lopez (Closed, Breyer)", "side": "white", "moves": [
+  {"id": "ruy", "name": "Ruy Lopez (Closed, Breyer)", "side": "white", "plan": "The knight goes d2–f1–g3, the bishop drops back to c2, and you hold the centre with d4 while pressing on the queenside with a4 or b4.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and the light-squared bishop."],
     ["e5", "Black claims an equal share of the centre."],
     ["Nf3", "Develops with tempo by attacking the e5 pawn."],
@@ -43,7 +43,7 @@
     ["d4", "White finally builds the big centre."],
     ["Nbd7", "The knight arrives on d7, holding e5 firmly."]
   ]},
-  {"id": "najdorf", "name": "Sicilian Najdorf (English Attack)", "side": "black", "moves": [
+  {"id": "najdorf", "name": "Sicilian Najdorf (English Attack)", "side": "black", "plan": "Opposite-side castling means a race. Push …b5–b4 to kick the c3 knight, add …Rc8 and …Qc7, and look for an exchange sacrifice on c3. White will storm with g4–g5, so every tempo counts.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and bishop."],
     ["c5", "The Sicilian: fights for d4 from the side and makes the game unbalanced."],
     ["Nf3", "Develops and prepares d4."],
@@ -65,7 +65,7 @@
     ["O-O-O", "Kings on opposite sides: both players now attack the other king."],
     ["Nbd7", "Develops, ready for ...b5 and ...Nb6."]
   ]},
-  {"id": "caro", "name": "Caro-Kann (Classical)", "side": "black", "moves": [
+  {"id": "caro", "name": "Caro-Kann (Classical)", "side": "black", "plan": "Develop with …Ngf6 and …Qc7, castle queenside, then free your position with …c5 or …e5. White's pawn on h5 can become a target later.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and bishop."],
     ["c6", "Prepares ...d5 with solid support. The Caro-Kann is famously sturdy."],
     ["d4", "Takes the full centre."],
@@ -87,7 +87,7 @@
     ["Qxd3", "The queen recaptures, eyeing the kingside."],
     ["e6", "Now the pawn goes to e6 for a rock-solid structure. ...Ngf6 and ...Be7 come next."]
   ]},
-  {"id": "french", "name": "French Defence (Tarrasch)", "side": "black", "moves": [
+  {"id": "french", "name": "French Defence (Tarrasch)", "side": "black", "plan": "Castle, then use the half-open f-file and the e4 square: …Qc7, …Bd7 and …Rae8. Your weak spot is the e6 pawn, so keep it covered.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and bishop."],
     ["e6", "The French: prepares ...d5 for a solid, if slightly cramped, position."],
     ["d4", "Takes the full centre."],
@@ -109,7 +109,7 @@
     ["O-O", "White castles."],
     ["Bd6", "The bishop develops actively, eyeing h2."]
   ]},
-  {"id": "qgd", "name": "Queen's Gambit Declined (Tartakower)", "side": "white", "moves": [
+  {"id": "qgd", "name": "Queen's Gambit Declined (Tartakower)", "side": "white", "plan": "The minority attack: Rc1, Qb3 and b4–b5 to leave Black with a weak pawn on c6 or d5, then pile up on it.", "moves": [
     ["d4", "Takes the centre and controls e5 and c5."],
     ["d5", "Black matches in the centre."],
     ["c4", "The Queen's Gambit: offers a wing pawn to pull Black's d-pawn away."],
@@ -131,7 +131,7 @@
     ["cxd5", "Releases the tension."],
     ["exd5", "Recaptures with the pawn, keeping a strong pawn on d5."]
   ]},
-  {"id": "kid", "name": "King's Indian Defence (Classical)", "side": "black", "moves": [
+  {"id": "kid", "name": "King's Indian Defence (Classical)", "side": "black", "plan": "Attack the king: …Nf6, …f4, then …g5–g4 and bring the rooks and queen across. White attacks on the queenside with c5, so you have to be faster.", "moves": [
     ["d4", "Takes the centre and controls e5 and c5."],
     ["Nf6", "Flexible: controls e4 without committing a pawn."],
     ["c4", "Grabs more space."],
@@ -153,7 +153,7 @@
     ["Nd3", "The knight supports c5 for White's queenside push."],
     ["f5", "Black's kingside attack begins."]
   ]},
-  {"id": "london", "name": "London System", "side": "white", "moves": [
+  {"id": "london", "name": "London System", "side": "white", "plan": "Castle kingside, then attack: Qf3, a rook lift via f3 to h3, and the e5 knight in support. Watch for …c4 and …Nf5 hitting your bishops.", "moves": [
     ["d4", "Takes the centre and controls e5 and c5."],
     ["d5", "Black matches in the centre."],
     ["Bf4", "The London: the bishop comes out early, before e3 locks it in."],
@@ -175,7 +175,7 @@
     ["f4", "Supports the e5 knight, Stonewall-style, for a kingside attack."],
     ["Ne7", "Reroutes the knight towards f5 or g6 to defend the kingside."]
   ]},
-  {"id": "scandi", "name": "Scandinavian Defence (Main line)", "side": "black", "moves": [
+  {"id": "scandi", "name": "Scandinavian Defence (Main line)", "side": "black", "plan": "Get the queen off the c3 bishop's diagonal (…Qc7), castle kingside and attack White's long-castled king with …b5 and …Nb6.", "moves": [
     ["e4", "Takes the centre and opens lines for the queen and bishop."],
     ["d5", "The Scandinavian: challenges e4 immediately."],
     ["exd5", "Takes the pawn."],

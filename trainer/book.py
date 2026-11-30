@@ -31,6 +31,20 @@ def positions() -> dict:
     return out
 
 
+@lru_cache(maxsize=1)
+def lines() -> list[tuple]:
+    """Every named book line as a tuple of SAN moves."""
+    return [tuple(s for s in line.split("\t")[2].split() if not s[0].isdigit())
+            for f in sorted(BOOK_DIR.glob("*.tsv"))
+            for line in f.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+def popularity(prefix: list[str]) -> int:
+    """How many named book lines start with these moves: a rough measure of how often it's played."""
+    p, n = tuple(prefix), len(prefix)
+    return sum(1 for l in lines() if l[:n] == p)
+
+
 def book_names(game: chess.pgn.Game) -> list[str]:
     """Opening name for each leading book ply of the game (stops at the first
     move that leaves the book). Unnamed in-between positions inherit the last name."""

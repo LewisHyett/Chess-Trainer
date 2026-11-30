@@ -42,6 +42,18 @@ python -m trainer serve
 If Stockfish isn't on your PATH (common on Windows), point to it:
 `python -m trainer analyse --stockfish "C:\path\to\stockfish.exe"`
 
+## Windows app
+
+Run **`build.bat`** once. It makes `dist\Chess Trainer.exe`, a single file you can
+copy anywhere and double-click: the trainer opens in its own window, no browser or
+Python needed. Stockfish must still be installed. Without building, double-click
+`ChessTrainer.pyw` (needs `pip install pywebview`).
+
+On Windows the app and the browser version share one database,
+`%LOCALAPPDATA%\ChessTrainer\trainer.db` (an old `trainer.db` in the project folder is
+copied there the first time). Opening reps progress and the theme and sound settings
+are stored there too.
+
 ## In the browser (easiest)
 
 Double-click **`Open trainer.bat`** (or run `python -m trainer serve`). The browser
@@ -58,7 +70,17 @@ Find the move you should have played. Buttons to get new games, analyse, or impo
 ### Opening reps
 
 Learn the main line of 9 popular openings, 10 moves deep. Each rep starts from
-move 1; one new move is explained per rep. Hint button included.
+move 1; one new move is explained per rep. The hint highlights the piece to move.
+
+- **Review schedule:** a learned line comes back after 1, 3, 7, 21 and 60 days
+  (a slip resets it to tomorrow). Due lines are listed first and linked from Drills.
+- **Your games:** shows where your own games left the line, with a button to drill that move.
+- **Sidelines:** your opponent leaves the line (moves from your games and the opening
+  book); find a good answer and Stockfish judges it.
+- **Your repertoire:** moves saved with ★ in game review become lines you can rep.
+- **Weak spots:** moves you miss turn red in the move strip; "Practise your weakest
+  move" runs just that part of the line.
+- **After the line:** a short plan for the middlegame and "Play on vs Stockfish".
 
 ![Opening reps page](docs/images/reps.png)
 
@@ -66,7 +88,7 @@ move 1; one new move is explained per rep. Hint button included.
 
 Every move with best-move arrows, an eval bar and graph, clock times, mistake
 types, "add to drills", repertoire buttons, and play-on vs Stockfish. The
-screenshot at the top of this page shows a review. An **Analysis board** tab
+screenshot at the top of this page shows a review. The **Analysis board** button
 lets you explore any position without saving anything.
 
 ### Weak areas

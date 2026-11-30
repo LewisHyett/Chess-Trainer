@@ -6,6 +6,7 @@
 <title>Opening reps</title>
 <link rel="stylesheet" href="/static/vendor/chessboard.min.css">
 <link rel="stylesheet" href="/static/common.css">
+<link rel="icon" href="/static/icon.ico">
 <style>
   :root { --board:min(calc(100vh - 200px), 820px); }  /* move strip + buttons under the board */
   .boardrow { display:flex; gap:8px; }
@@ -17,6 +18,7 @@
   #chips span.now { background:#257de0; color:#fff; }
   #chips span.view { outline:2px solid #257de0; }
   .under { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:10px 0 0 38px; }
+  .under[hidden], #gamesinfo[hidden] { display:none; }
   #browsing { font-size:13px; color:var(--warn); text-align:center; min-height:1.2em; margin:6px 0 0 38px; }
 
   .top { display:flex; gap:8px; align-items:center; }
@@ -26,7 +28,12 @@
   .tabs button + button { border-left:1px solid #8886; }
   .tabs button.on { background:#257de0; color:#fff; font-weight:600; }
   .tabs small { opacity:.8; font-weight:400; margin-left:4px; }
-  #tabnote { font-size:13px; margin:4px 2px 12px; }
+  #tabnote { font-size:13px; margin:4px 2px 8px; }
+  #focusbar { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+  #focusbar button { font-size:13px; padding:4px 10px; }
+  #gamesinfo { font-size:14px; margin:0 0 12px; padding:8px 12px; border-radius:8px; background:rgba(127,127,127,.09); }
+  #gamesinfo p { margin:4px 0; }
+  #gamesinfo button { font-size:13px; padding:2px 10px; margin-left:6px; }
 
   /* feed of move cards */
   #feed { display:flex; flex-direction:column; gap:8px; }
@@ -38,16 +45,18 @@
   .card.ok { border-left-color:var(--ok); }
   .card.bad { border-left-color:var(--bad); }
   .card.done { border-left-color:var(--ok); background:rgba(46,125,50,.10); }
-  .card button { margin-top:10px; }
+  .card button, .card a.btn { margin-top:10px; }
   #picker .op { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:9px 8px;
                 border-radius:8px; cursor:pointer; border-bottom:1px solid #8882; }
   #picker .op:hover, #picker .op:focus { background:rgba(127,127,127,.15); outline:none; }
+  #picker .meta { display:block; font-size:12px; font-weight:400; color:var(--muted); }
+  .due { font-size:12px; font-weight:600; color:#fff; background:var(--warn); border-radius:10px; padding:1px 8px; }
   .prog { width:90px; height:8px; border-radius:4px; background:#8883; overflow:hidden; flex:none; }
   .prog div { height:100%; background:#257de0; }
 </style>
 </head>
 <body>
-<nav><a href="/">Drills</a><a href="/reps" class="here">Opening reps</a><a href="/review">Review a game</a><a href="/review?free=1">Analysis board</a><a href="/weak">Weak areas</a></nav>
+<nav><a href="/">Drills</a><a href="/reps" class="here">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a></nav>
 <main>
   <div>
     <div class="boardrow">
@@ -62,10 +71,10 @@
         </svg>
       </div>
     </div>
-    <div id="chips" title="This rep's moves. Click a played move to look back at it."></div>
+    <div id="chips" title="This rep's moves. Click a played move to look back at it. Red = moves you often miss."></div>
     <div class="under" id="under" hidden>
       <button id="prev" title="Back (←)">◀</button><button id="next" title="Forward (→)">▶</button>
-      <button id="hint" title="Show the move (H)">💡 Hint</button>
+      <button id="hint" title="Highlight the piece to move (H)">💡 Hint</button>
       <button id="restart" title="Start this rep again">↺ Restart rep</button>
     </div>
     <div id="browsing"></div>
@@ -75,7 +84,8 @@
     <div id="picker">
       <h2 style="margin:0 0 4px;font-size:20px">Opening reps</h2>
       <p class="muted" style="margin-top:0">Learn the main line of a popular opening, 10 moves deep. Each rep starts from move 1:
-        you play what you've learned, then one new move is explained. The computer plays the other side.</p>
+        you play what you've learned, then one new move is explained. The computer plays the other side.
+        Learned lines come back for review after 1, 3, 7, 21 and 60 days.</p>
       <div id="oplist"></div>
     </div>
 
@@ -88,8 +98,11 @@
       <div class="tabs" role="tablist">
         <button id="m-learn" role="tab">Learn<small id="n-learn"></small></button>
         <button id="m-practice" role="tab">Practice<small id="n-practice"></small></button>
+        <button id="m-side" role="tab" title="Your opponent leaves the line: find a good answer">Sidelines</button>
       </div>
       <p class="muted" id="tabnote"></p>
+      <div id="focusbar"></div>
+      <div id="gamesinfo" hidden></div>
       <div id="feed"></div>
     </div>
   </div>
@@ -99,12 +112,16 @@
 <script src="/static/vendor/chessboard.min.js"></script>
 <script src="/static/vendor/chess.min.js"></script>
 <script src="/static/arrows.js"></script>
+<script src="/static/common.js"></script>  <!-- before the page script: it uses store -->
 <script>
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 let openings = [], op = null, side = 'white', mode = 'learn', arrows = [];
+let info = null;  // /api/reps/info for this line: where your games left it, opponent sidelines
 // one rep
 let game, ply, endPly, seenUpTo, newIdx, slips, waiting, hinted, busy, oppMsg = '';
+let run = {};  // {from, to} = a focused run of part of the line; + sideline {ply, san, games, book}
+let answering = false, sideLines = null;  // waiting for your answer to a sideline; engine's view of it
 let fens = [], lasts = [], view = 0;  // positions played this rep, for ◀ ▶ browsing
 
 const board = Chessboard('board', {
@@ -115,12 +132,38 @@ const board = Chessboard('board', {
 });
 window.addEventListener('resize', () => { board.resize(); drawArrows(); highlightLast(...(lasts[view] || [])); });
 
-// ---------- progress (kept in this browser) ----------
+// ---------- progress (kept in the database via store, see common.js) ----------
 const key = (o = op, s = side) => `reps:${o.id}:${s}`;
 const mineIdx = (o = op, s = side) => o.moves.map((_, i) => i).filter(i => (i % 2 === 0) === (s === 'white'));
-const learned = (o = op, s = side) => Math.min(+(localStorage.getItem(key(o, s)) || 0), mineIdx(o, s).length);
-const setLearned = n => localStorage.setItem(key(), n);
-const perfect = () => +(localStorage.getItem(key() + ':clean') || 0);
+const learned = (o = op, s = side) => Math.min(+(store.get(key(o, s)) || 0), mineIdx(o, s).length);
+const setLearned = n => store.set(key(), n);
+const perfect = () => +(store.get(key() + ':clean') || 0);
+const isLearned = (o = op, s = side) => learned(o, s) >= mineIdx(o, s).length;
+
+// review schedule: a fully learned line comes back after 1, 3, 7, 21, 60 days; a slip resets it
+const day = (plus = 0) => { const d = new Date(); d.setDate(d.getDate() + plus); return d.toLocaleDateString('en-CA'); };
+const INTERVALS = [1, 3, 7, 21, 60];
+function schedule(clean) {
+  const cur = +(store.get(key() + ':ivl') || 0);
+  const next = clean ? (INTERVALS.find(v => v > cur) || 60) : 1;
+  store.set(key() + ':ivl', next); store.set(key() + ':due', day(next));
+  return next;
+}
+const isDue = (o = op, s = side) => isLearned(o, s) && !!store.get(key(o, s) + ':due') && store.get(key(o, s) + ':due') <= day();
+function ago(d) {
+  if (!d) return '';
+  const n = Math.round((new Date(day()) - new Date(d)) / 864e5);
+  return n <= 0 ? 'practised today' : n === 1 ? 'practised yesterday' : `practised ${n} days ago`;
+}
+
+// slips per move: the strip under the board turns red where you keep missing
+const misses = () => JSON.parse(store.get(key() + ':miss') || '{}');
+function addMiss(p, d) {
+  const m = misses();
+  m[p] = Math.max(0, (m[p] || 0) + d);
+  if (!m[p]) delete m[p];
+  store.set(key() + ':miss', JSON.stringify(m));
+}
 
 // ---------- move in words: "pawn to c6", "castle kingside" ----------
 const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
@@ -141,6 +184,7 @@ const card = (cls, head, main, body = '') =>
 function say(html) { $('feed').innerHTML = html; }
 const withOpp = html => oppMsg + html;
 function showTrainer(on) { $('picker').hidden = on; $('trainer').hidden = !on; $('under').hidden = !on; }
+const fmtCp = cp => Math.abs(cp) >= 9000 ? (cp > 0 ? '+M' : '−M') : (cp >= 0 ? '+' : '') + (cp / 100).toFixed(1);
 
 // ---------- picker ----------
 function showPicker() {
@@ -150,33 +194,65 @@ function showPicker() {
   const row = o => {
     const n = learned(o, o.side), t = mineIdx(o, o.side).length;
     const status = n === t ? '✓ learned' : n ? `${n}/${t} moves` : 'not started';
-    return `<div class="op" tabindex="0" data-id="${o.id}"><b>${esc(o.name)}</b>
-      <span style="display:flex;align-items:center;gap:8px"><span class="muted" style="font-size:13px">${status}</span>
+    const seen = ago(store.get(key(o, o.side) + ':seen'));
+    return `<div class="op" tabindex="0" data-id="${o.id}"><span><b>${esc(o.name)}</b>${seen ? `<span class="meta">${seen}</span>` : ''}</span>
+      <span style="display:flex;align-items:center;gap:8px">${isDue(o, o.side) ? '<span class="due">due</span>' : ''}
+      <span class="muted" style="font-size:13px">${status}</span>
       <span class="prog"><div style="width:${100 * n / t}%"></div></span></span></div>`;
   };
-  $('oplist').innerHTML = ['white', 'black'].map(c =>
-    `<h3 class="muted" style="font-size:13px;font-weight:600;margin:14px 0 2px;text-transform:uppercase;letter-spacing:.05em">You play ${c}</h3>` +
-    openings.filter(o => o.side === c).map(row).join('')).join('');
+  const h = t => `<h3 class="muted" style="font-size:13px;font-weight:600;margin:14px 0 2px;text-transform:uppercase;letter-spacing:.05em">${t}</h3>`;
+  const builtin = openings.filter(o => !o.mine), mine = openings.filter(o => o.mine);
+  const due = openings.filter(o => isDue(o, o.side));
+  $('oplist').innerHTML = (due.length ? h(`Due for review (${due.length})`) + due.map(row).join('') : '') +
+    ['white', 'black'].map(c => h(`You play ${c}`) + builtin.filter(o => o.side === c).map(row).join('')).join('') +
+    h('Your repertoire') + (mine.length ? mine.map(row).join('')
+      : '<p class="muted" style="font-size:14px">Lines appear here when you save moves with ★ Repertoire in game review.</p>');
 }
-function open(id, s) {
+async function open(id, s) {
   op = openings.find(o => o.id === id);
   side = s || op.side;
-  localStorage.setItem('reps:last', JSON.stringify([op.id, side]));
+  store.set('reps:last', JSON.stringify([op.id, side]));
   showTrainer(true);
   $('opselect').value = op.id;
   $('sidelabel').textContent = side === 'white' ? 'White' : 'Black';
   board.orientation(side);
-  mode = learned() >= mineIdx().length ? 'practice' : 'learn';
-  startRep();
+  mode = isLearned() ? 'practice' : 'learn';
+  info = null; $('gamesinfo').hidden = true;
+  startRep({});
+  const want = op;
+  const q = new URLSearchParams({ side, moves: op.moves.map(m => m[0]).join(' ') });
+  const r = await fetch('/api/reps/info?' + q).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (op === want) { info = r; renderInfo(); updateTabs(); }
 }
 
+// ---------- your games: where you left this line ----------
+function renderInfo() {
+  const box = $('gamesinfo');
+  if (!info || !info.followed) { box.hidden = true; return; }
+  const left = info.you_left.slice(0, 2);
+  box.innerHTML = '<b>In your games</b>' + (left.length ? left.map(e =>
+    `<p>${e.count} of your ${info.followed} game${info.followed > 1 ? 's' : ''} left the line at <b>${num(e.ply)} ${esc(e.played)}</b>` +
+    ` (the line plays ${esc(op.moves[e.ply][0])}).<button data-ply="${e.ply}">Drill this move</button></p>`).join('')
+    : `<p>You've reached this line in ${info.followed} game${info.followed > 1 ? 's' : ''} and never left it on your own moves.</p>`);
+  box.hidden = false;
+}
+$('gamesinfo').addEventListener('click', e => {
+  const p = e.target.dataset.ply;
+  if (p !== undefined) { mode = 'practice'; startRep({ from: Math.max(0, +p - 4), to: +p }); }
+});
+
 // ---------- a rep ----------
-function startRep() {
+// opts: {} = the normal Learn/Practice rep; {from, to} = only part of the line, starting at
+// ply `from` (earlier moves are played for you); {sideline} = the opponent leaves the line at `to`.
+function startRep(opts = run) {
+  run = opts;
   const L = mineIdx(), n = learned();
   if (mode === 'learn' && n >= L.length) mode = 'practice';
-  if (mode === 'practice' && n === 0) mode = 'learn';
+  if (mode !== 'learn' && n === 0) mode = 'learn';
   const last = op.moves.length - 1;
-  if (mode === 'learn') {
+  if (run.to != null) {
+    newIdx = null; seenUpTo = Infinity; endPly = run.to;
+  } else if (mode === 'learn') {
     newIdx = L[n];
     seenUpTo = n > 0 ? L[n - 1] + 2 : 0;  // plies before this were explained in earlier reps
     endPly = Math.min(newIdx + 1, last);
@@ -185,9 +261,15 @@ function startRep() {
     endPly = n >= L.length ? last : Math.min(L[n - 1] + 1, last);
   }
   game = new Chess(); ply = 0; slips = 0; waiting = false; hinted = false; busy = false; oppMsg = '';
+  answering = false; sideLines = null;
   fens = [game.fen()]; lasts = [null]; view = 0;
-  arrows = []; drawArrows(); highlightLast(); $('browsing').textContent = '';
-  board.position('start', false);
+  for (; ply < (run.from || 0); ply++) {  // a focused run starts part-way: play the moves before it
+    const mv = game.move(op.moves[ply][0]);
+    fens.push(game.fen()); lasts.push([mv.from, mv.to]); view = fens.length - 1;
+  }
+  arrows = []; drawArrows(); clearHint(); $('browsing').textContent = '';
+  board.position(game.fen(), false);
+  highlightLast(...(lasts.at(-1) || []));
   $('hint').disabled = false;
   updateTabs(); updateEval(); say('');
   step();
@@ -196,21 +278,41 @@ function startRep() {
 function updateTabs() {
   const n = learned(), t = mineIdx().length;
   $('n-learn').textContent = `${n}/${t}`;
-  $('n-practice').textContent = perfect() ? `${perfect()} clean` : '';
+  $('n-practice').textContent = isDue() ? 'due' : perfect() ? `${perfect()} clean` : '';
   $('m-learn').classList.toggle('on', mode === 'learn');
   $('m-practice').classList.toggle('on', mode === 'practice');
+  $('m-side').classList.toggle('on', mode === 'side');
   $('m-practice').disabled = n === 0;
   $('m-practice').title = n === 0 ? 'Learn at least one move first' : '';
-  $('tabnote').textContent = mode === 'learn'
+  const sides = sidelineChoices();
+  $('m-side').disabled = !sides.length;
+  $('m-side').title = sides.length ? 'Your opponent leaves the line: find a good answer'
+    : 'Learn a few moves first (sidelines come from the opening book and your games)';
+  const due = store.get(key() + ':due');
+  $('tabnote').textContent = mode === 'side'
+    ? 'Your opponent leaves the line somewhere in the part you know. Find a good answer; Stockfish judges it.'
+    : run.to != null ? `Focused run: from ${num(run.from || 0)} up to ${label(run.to)}. Doesn't change your progress.`
+    : mode === 'learn'
     ? (n === 0 ? `Rep 1 of ${t}: your first move.` : n < t ? `Rep ${n + 1} of ${t}: replay your ${n} learned move${n === 1 ? '' : 's'}, then one new move.` : 'All moves learned.')
-    : `Everything you've learned (${n} move${n === 1 ? '' : 's'}), from memory. No explanations of your moves.`;
+    : `Everything you've learned (${n} move${n === 1 ? '' : 's'}), from memory.` +
+      (isLearned() && due ? (isDue() ? ' Due for review today.' : ` Next review ${due}.`) : '');
+  // your weakest move in this line, from the slips you've made
+  const m = Object.entries(misses()).filter(([p]) => +p < op.moves.length).sort((a, b) => b[1] - a[1])[0];
+  $('focusbar').innerHTML = m && n > 0 ? `<button id="weakest" data-ply="${m[0]}">🎯 Practise your weakest move: ${esc(label(+m[0]))} (missed ${m[1]}×)</button>` : '';
 }
+$('focusbar').addEventListener('click', e => {
+  const p = e.target.dataset.ply;
+  if (p !== undefined) { mode = 'practice'; startRep({ from: Math.max(0, +p - 4), to: +p }); }
+});
 
 function renderChips() {
-  $('chips').innerHTML = op.moves.slice(0, endPly + 1).map((m, p) => {
+  const m = misses();
+  $('chips').innerHTML = op.moves.slice(0, endPly + 1).map((mv, p) => {
     const cls = p < ply ? 'done' : p === ply ? 'now' : '';
-    const txt = p < ply ? label(p) : `${num(p)} ?`;
-    return `<span class="${cls}${p < ply && view === p + 1 && view < fens.length - 1 ? ' view' : ''}" data-v="${p + 1}">${esc(txt)}</span>`;
+    const sl = run.sideline && p === run.sideline.ply ? `${num(p)} ${run.sideline.san}` : null;
+    const txt = p < ply ? sl || label(p) : `${num(p)} ?`;
+    const heat = m[p] && p !== ply ? ` style="box-shadow:inset 0 -3px 0 rgba(210,60,60,${Math.min(0.3 + 0.2 * m[p], 1)})" title="missed ${m[p]}×"` : '';
+    return `<span class="${cls}${p < ply && view === p + 1 && view < fens.length - 1 ? ' view' : ''}" data-v="${p + 1}"${heat}>${esc(txt)}</span>`;
   }).join('');
 }
 
@@ -234,11 +336,12 @@ function pushMove(san, dropped = false) {
 function step() {
   renderChips();
   if (ply > endPly) return finish();
-  arrows = []; drawArrows();
+  arrows = []; drawArrows(); clearHint();
   if (!isMine(ply)) {
     busy = true;
     setTimeout(() => {
-      const p = ply, before = game.fen();
+      const p = ply, before = game.fen(), sl = run.sideline;
+      if (sl && p === sl.ply) return playSideline(sl, before);
       pushMove(op.moves[p][0]);
       oppMsg = card('opp', `Opponent · ${esc(label(p))}${isNew(p) ? ' · new' : ''}`,
                     esc(cap(words(op.moves[p][0], before))), esc(op.moves[p][1]));
@@ -261,53 +364,136 @@ function expected() { return new Chess(game.fen()).move(op.moves[ply][0]); }
 
 function tryMove(src, dst) {
   if (!waiting) return 'snapback';
+  if (answering) return answerSideline(src, dst);
   const want = expected();
   if (src === want.from && dst === want.to) {
     const p = ply;
     waiting = false; oppMsg = '';
+    if (p !== newIdx && !hinted) addMiss(p, -1);  // a clean answer cools a hot move down
     pushMove(op.moves[p][0], true);
     ply++;
+    sfx('right');
     say(card('ok', '✓ Correct', esc(label(p)), p === newIdx ? esc(op.moves[p][1]) : ''));
     setTimeout(step, 50);
     return;
   }
   const legal = new Chess(game.fen()).move({ from: src, to: dst, promotion: 'q' });
   if (!legal) return 'snapback';
-  if (ply !== newIdx) slips++;
+  if (ply !== newIdx) { slips++; addMiss(ply, 1); }
+  sfx('wrong');
   say(withOpp(card('bad', '✗ Not the line move', esc(legal.san), 'Try again, or press 💡 Hint.')));
   return 'snapback';
 }
 
 $('hint').onclick = () => {
-  if (!waiting) return;
+  if (!waiting || answering) return;
   browse(fens.length - 1);
-  const want = expected();
-  arrows = [{ from: want.from, to: want.to, kind: 'best' }]; drawArrows();
-  if (ply !== newIdx && !hinted) slips++;  // needing a hint means it isn't learned yet
+  const want = expected();  // only the piece: where it goes is still up to you
+  document.querySelector(`#board .square-${want.from}`)?.classList.add('square-hint');
+  if (ply !== newIdx && !hinted) { slips++; addMiss(ply, 1); }  // needing a hint means it isn't learned yet
   hinted = true;
-  say(withOpp(card('you', `Hint · your move ${Math.floor(ply / 2) + 1}`, `Play ${esc(words(op.moves[ply][0], game.fen()))}`, esc(op.moves[ply][1]))));
+  say(withOpp(card('you', `Hint · your move ${Math.floor(ply / 2) + 1}`, `Move your ${PIECE[want.piece]}`, "It's highlighted on the board.")));
 };
+function clearHint() { document.querySelectorAll('#board .square-hint').forEach(e => e.classList.remove('square-hint')); }
 
-function finish() {
-  waiting = false; arrows = []; drawArrows();
+// ---------- sidelines: the opponent leaves the line, you find a good answer ----------
+function sidelineChoices() {
+  if (!info) return [];
+  const L = mineIdx(), n = learned();
+  const known = n ? L[n - 1] + 1 : -1;  // opponent plies inside the part you've learned
+  return Object.entries(info.opp_alts).filter(([p]) => +p <= known)
+    .flatMap(([p, alts]) => alts.map(a => ({ ply: +p, ...a })));
+}
+function startSideline() {
+  const all = sidelineChoices();
+  if (!all.length) return;
+  const seen = all.filter(a => a.games);  // moves your opponents really played come up more often
+  const pool = seen.length && Math.random() < 0.6 ? seen : all;
+  const sl = pool[Math.floor(Math.random() * pool.length)];
+  mode = 'side';
+  startRep({ from: Math.max(0, sl.ply - 4), to: sl.ply, sideline: sl });
+}
+function playSideline(sl, before) {
+  pushMove(sl.san);
+  ply++; busy = false; answering = true; waiting = true; hinted = false;
+  const why = [sl.book ? `This is the ${esc(sl.book)}.` : '',
+    sl.games ? `Your opponents played it in ${sl.games} game${sl.games > 1 ? 's' : ''}.` : ''].join(' ');
+  renderChips();
+  say(card('bad', `Opponent leaves the line · ${num(sl.ply)} ${esc(sl.san)} instead of ${esc(op.moves[sl.ply][0])}`,
+    'Find a good answer', `${why} ${esc(cap(words(sl.san, before)))}. Any move close to Stockfish's best counts.`));
+  sideLines = fetch(`/api/lines?n=3&fen=${encodeURIComponent(game.fen())}`).then(r => r.json()).catch(() => ({ lines: [] }));
+}
+function answerSideline(src, dst) {
+  const legal = new Chess(game.fen()).move({ from: src, to: dst, promotion: 'q' });
+  if (!legal) return 'snapback';
+  waiting = false; answering = false;
+  const sign = game.turn() === 'w' ? 1 : -1;  // engine scores are from White's side
+  pushMove(legal.san, true);  // keep the dropped piece; taken back below if it's not good enough
+  (async () => {
+    const r = await sideLines, best = r.lines?.[0];
+    if (!best) { say(card('bad', 'Stockfish unavailable', '', "Couldn't check your answer.")); return finish(); }
+    const mine = r.lines.find(l => l.uci.slice(0, 4) === src + dst);
+    if (mine && sign * (best.cp - mine.cp) <= 50) {
+      sfx('right');
+      say(card('ok', '✓ Good answer', esc(legal.san),
+        mine.uci === best.uci ? `Stockfish's top choice (${fmtCp(best.cp)}). It goes on: ${esc(best.pv)}.`
+          : `Close to the best, ${esc(best.san)} (${fmtCp(best.cp)}): ${esc(best.pv)}.`));
+    } else {
+      slips++;
+      sfx('wrong');
+      game.undo(); fens.pop(); lasts.pop(); view = fens.length - 1;  // back to the position, arrow on the answer
+      board.position(game.fen(), false); highlightLast(...(lasts.at(-1) || []));
+      arrows = [{ from: best.uci.slice(0, 2), to: best.uci.slice(2, 4), kind: 'best' }]; drawArrows();
+      say(card('bad', `✗ ${esc(legal.san)} isn't one of the best answers`, `Better: ${esc(best.san)}`,
+        `Stockfish ${fmtCp(best.cp)}: ${esc(best.pv)}. The green arrow shows it.`));
+    }
+    finish(true);
+  })();
+}
+
+function finish(keepArrows = false) {
+  waiting = false; answering = false;
+  if (!keepArrows) { arrows = []; drawArrows(); }
   $('hint').disabled = true;
+  store.set(key() + ':seen', day());
   const L = mineIdx(), n = learned(), prev = $('feed').innerHTML;
-  let head, body;
-  if (mode === 'practice') {
-    if (!slips) localStorage.setItem(key() + ':clean', perfect() + 1);
+  let head, body, again = slips ? 'Try again' : 'Next rep';
+  if (run.sideline) {
+    head = slips ? 'Sideline missed' : '✓ Sideline handled';
+    body = 'Try another sideline, or go back to the main line.';
+    again = 'Another sideline';
+  } else if (run.to != null) {
+    head = slips ? `${slips} slip${slips > 1 ? 's' : ''} in this part` : '✓ Clean';
+    body = slips ? 'Run it again until it sticks.' : 'Go again, or back to the whole line.';
+    again = 'Again';
+  } else if (mode === 'practice') {
+    if (!slips) store.set(key() + ':clean', perfect() + 1);
     head = slips ? `${slips} slip${slips > 1 ? 's' : ''} this run` : '🏆 Clean run';
-    body = slips ? "Go again until it's clean." : (n < L.length ? 'Switch to Learn for the next move whenever you like.' : 'You know this whole line.');
+    if (n >= L.length) {
+      const next = schedule(!slips);
+      body = slips ? `Go again until it's clean. Review again tomorrow.` : `You know this whole line. Next review in ${next} day${next > 1 ? 's' : ''}.`;
+    } else body = slips ? "Go again until it's clean." : 'Switch to Learn for the next move whenever you like.';
   } else if (slips) {
     head = `${slips} slip${slips > 1 ? 's' : ''} this rep`;
     body = 'Same rep again: get it clean to unlock the next move.';
   } else {
     setLearned(n + 1);
     head = '✓ Clean rep';
-    body = n + 1 < L.length ? `Next rep adds your move ${n + 2}.` : 'That was the last new move: next, Practice the whole line.';
+    if (n + 1 >= L.length) schedule(true);  // fully learned: first review tomorrow
+    body = n + 1 < L.length ? `Next rep adds your move ${n + 2}.` : 'That was the last new move: next, Practice the whole line. First review tomorrow.';
   }
-  say(prev + `<div class="card ${slips ? 'bad' : 'done'}"><small>Rep finished</small><b class="mv">${head}</b><p>${body}</p>
-    <button class="primary" id="again">${slips ? 'Try again' : 'Next rep'} ▶</button></div>`);
-  $('again').onclick = startRep; $('again').focus();
+  let html = prev + `<div class="card ${slips ? 'bad' : 'done'}"><small>Rep finished</small><b class="mv">${head}</b><p>${body}</p>
+    <button class="primary" id="again">${again} ▶</button>${run.to != null ? ' <button id="toline">Back to the whole line</button>' : ''}</div>`;
+  if (run.to == null && endPly === op.moves.length - 1) {  // reached the end of the line: what next
+    const pf = `/review?play=1&color=${side}&fen=${encodeURIComponent(game.fen())}`;
+    html += `<div class="card you"><small>After the line</small>` +
+      (op.plan ? `<p>${side !== op.side ? `<b>Plan for ${op.side === 'white' ? 'White' : 'Black'}:</b> ` : ''}${esc(op.plan)}</p>` : '') +
+      `<a class="btn" href="${pf}" style="margin-left:0">♟ Play on vs Stockfish from here</a></div>`;
+  }
+  say(html);
+  $('again').onclick = () => run.sideline ? startSideline() : startRep();
+  if ($('toline')) $('toline').onclick = () => { mode = isLearned() ? 'practice' : 'learn'; startRep({}); };
+  $('again').focus();
   updateTabs();
 }
 
@@ -317,6 +503,7 @@ function browse(i) {
   view = Math.max(0, Math.min(fens.length - 1, i));
   board.position(fens[view], false);
   highlightLast(...(lasts[view] || []));
+  clearHint();
   if (view !== fens.length - 1) { arrows = []; drawArrows(); }
   $('browsing').textContent = view < fens.length - 1 ? `Looking back at move ${view} of ${fens.length - 1}. Press ▶ to return.` : '';
   renderChips();
@@ -326,9 +513,10 @@ $('next').onclick = () => browse(view + 1);
 $('chips').addEventListener('click', e => { const c = e.target.closest('.done'); if (c) browse(+c.dataset.v); });
 
 // ---------- controls ----------
-$('m-learn').onclick = () => { mode = 'learn'; startRep(); };
-$('m-practice').onclick = () => { mode = 'practice'; startRep(); };
-$('restart').onclick = startRep;
+$('m-learn').onclick = () => { mode = 'learn'; startRep({}); };
+$('m-practice').onclick = () => { mode = 'practice'; startRep({}); };
+$('m-side').onclick = startSideline;
+$('restart').onclick = () => startRep();
 $('back').onclick = showPicker;
 $('flip').onclick = () => open(op.id, side === 'white' ? 'black' : 'white');
 $('opselect').onchange = e => open(e.target.value);
@@ -336,22 +524,28 @@ $('oplist').addEventListener('click', e => { const r = e.target.closest('.op'); 
 $('oplist').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.id) open(e.target.dataset.id); });
 document.addEventListener('keydown', e => {
   if ($('trainer').hidden || e.target.tagName === 'SELECT') return;
-  if (e.key === 'Enter' && $('again')) { e.preventDefault(); startRep(); }
+  if (e.key === 'Enter' && $('again')) { e.preventDefault(); $('again').click(); }
   if (e.key === 'h') $('hint').click();
   if (e.key === 'ArrowLeft') browse(view - 1);
   if (e.key === 'ArrowRight') browse(view + 1);
 });
 
-fetch('/static/openings.json').then(r => r.json()).then(o => {
-  openings = o;
+Promise.all([
+  fetch('/static/openings.json').then(r => r.json()),
+  fetch('/api/reps/mine').then(r => r.ok ? r.json() : []).catch(() => []),
+  store.ready,
+]).then(([o, mine]) => {
+  openings = [...o, ...mine];
+  const opt = x => `<option value="${x.id}">${esc(x.name)}</option>`;
   $('opselect').innerHTML = ['white', 'black'].map(c => `<optgroup label="You play ${c}">` +
-    o.filter(x => x.side === c).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('') + '</optgroup>').join('');
+    o.filter(x => x.side === c).map(opt).join('') + '</optgroup>').join('') +
+    (mine.length ? '<optgroup label="Your repertoire">' + mine.map(opt).join('') + '</optgroup>' : '');
   const want = new URLSearchParams(location.search).get('opening');  // e.g. /reps?opening=caro
-  const last = JSON.parse(localStorage.getItem('reps:last') || 'null');  // else pick up where you left off
-  if (want && o.some(x => x.id === want)) open(want);
-  else if (last && o.some(x => x.id === last[0])) open(last[0], last[1]); else showPicker();
+  const last = JSON.parse(store.get('reps:last') || 'null');  // else pick up where you left off
+  if (want && openings.some(x => x.id === want)) open(want);
+  else if (last && openings.some(x => x.id === last[0]) && !openings.some(x => isDue(x, x.side))) open(last[0], last[1]);
+  else showPicker();  // lines are due: show them first
 });
 </script>
-<script src="/static/common.js"></script>
 </body>
 </html>

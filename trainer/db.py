@@ -1,8 +1,13 @@
 """SQLite storage: games, cached engine evals, mistakes and drill cards."""
+import os
+import shutil
 import sqlite3
 from pathlib import Path
 
-DEFAULT_DB = Path("trainer.db")
+# One database for the browser version and the Windows app. On Windows it lives in
+# the user's profile (the app's folder may be read-only); elsewhere in the current folder.
+DEFAULT_DB = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ChessTrainer" / "trainer.db"
+              if os.name == "nt" else Path("trainer.db"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -107,6 +112,10 @@ CREATE TABLE IF NOT EXISTS drill_log (
 
 
 def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
+    if Path(path) == DEFAULT_DB and not DEFAULT_DB.exists():
+        DEFAULT_DB.parent.mkdir(parents=True, exist_ok=True)
+        if DEFAULT_DB != Path("trainer.db") and Path("trainer.db").exists():
+            shutil.copy2("trainer.db", DEFAULT_DB)  # first run after the move: bring old data along
     # timeout: background sync and page requests write to the same file
     conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row

@@ -60,10 +60,15 @@ def _family(name: str | None) -> str:
     if not name:
         return "Unknown"
     # Lichess: "Sicilian Defense: Najdorf Variation" -> "Sicilian Defense"
-    # Chess.com slugs have no colon; keep the first 3 words as a rough family.
+    # Chess.com names have no colon: cut after the first "Defense"/"Opening"/... word
+    # ("Caro-Kann Defense Advance Variation" -> "Caro-Kann Defense"), else 3 words.
     if ":" in name:
         return name.split(":", 1)[0].strip()
-    return " ".join(name.split()[:3])
+    words = name.split()
+    for i, w in enumerate(words):
+        if w in ("Defense", "Defence", "Opening", "Game", "Gambit", "Attack", "System"):
+            return " ".join(words[:i + 1])
+    return " ".join(words[:3])
 
 
 def opening_stats(conn, min_games: int = 3, detailed: bool = False) -> list[dict]:

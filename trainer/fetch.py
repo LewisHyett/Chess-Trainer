@@ -108,8 +108,38 @@ def _chesscom_opening(pgn: str) -> tuple[str | None, str | None]:
     if url:
         # "Sicilian-Defense-Najdorf-Variation-6.Be3" -> "Sicilian Defense Najdorf Variation"
         slug = re.sub(r"-\d+\..*$", "", url.group(1))
-        name = slug.replace("-", " ")
+        name = tidy_opening(slug.replace("-", " "))
     return (eco.group(1) if eco else None), name
+
+
+# Chess.com's URL slugs lose apostrophes and hyphens: put the common ones back.
+_NAME_FIXES = [(r"\b(King|Queen|Bird|Petrov|Owen|Alekhine|Larsen|Philidor|Bishop)s\b", r"\1's"),
+               (r"\bCaro Kann\b", "Caro-Kann"), (r"\bVan t Kruijs\b", "Van 't Kruijs"),
+               (r"\bMieses Kotrc\b", "Mieses-Kotrc"), (r"\bNimzo Larsen\b", "Nimzo-Larsen"),
+               (r"\bO O O\b", "O-O-O"), (r"\bO O\b", "O-O")]
+
+
+def tidy_opening(name: str | None) -> str | None:
+    """'Caro Kann Defense Advance Variation...4.Bd3 Bxd3' -> 'Caro-Kann Defense Advance Variation'."""
+    if not name:
+        return name
+    name = re.sub(r"(\.\.\.|\s+with\s+\d).*$", "", name)  # trailing move sequences
+    for pat, rep in _NAME_FIXES:
+        name = re.sub(pat, rep, name)
+    return name.strip()
+
+
+def tidy_existing_names(conn) -> None:
+    """One-off: tidy opening names stored before tidy_opening existed."""
+    from .db import get_meta, set_meta
+    if get_meta(conn, "names_v1"):
+        return
+    for table in ("games", "cards"):
+        for (old,) in conn.execute(f"SELECT DISTINCT opening FROM {table} WHERE opening IS NOT NULL").fetchall():
+            if (new := tidy_opening(old)) != old:
+                conn.execute(f"UPDATE {table} SET opening = ? WHERE opening = ?", (new, old))
+    set_meta(conn, "names_v1", 1)
+    conn.commit()
 
 
 def fetch_chesscom(conn, username: str, max_months: int | None = None) -> int:

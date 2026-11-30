@@ -3,6 +3,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -29,6 +30,11 @@ class MoveRef(BaseModel):
     game_id: str
     ply: int
     which: str = "best"  # repertoire: "best" or "played"
+
+
+class KV(BaseModel):
+    key: str             # "reps:..." (Opening reps progress) or "ui:..." (theme, sound)
+    value: str
 
 
 class Answer(BaseModel):
@@ -63,7 +69,9 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         return db.connect(db_path)
 
     from .book import apply_to_reviews
+    from .fetch import tidy_existing_names
     apply_to_reviews(conn())  # one-off: older reviews/drills predate the opening book
+    tidy_existing_names(conn())  # one-off: "Caro Kann" -> "Caro-Kann" etc.
 
     @app.get("/reps")
     def reps_page():
@@ -87,7 +95,24 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
             "cards": q("SELECT COUNT(*) FROM cards"),
             "due": q("SELECT COUNT(*) FROM cards WHERE due <= ?", today),
             "new": q("SELECT COUNT(*) FROM cards WHERE reps = 0 AND lapses = 0"),
+            "done_today": q("SELECT COUNT(*) FROM drill_log WHERE day = ?", today),
         }
+
+    # Small per-user settings and Opening reps progress, kept in the database so the
+    # browser and the Windows app (whose window storage doesn't persist) share them.
+    @app.get("/api/kv")
+    def kv_all():
+        return {r[0][3:]: r[1] for r in conn().execute(
+            "SELECT key, value FROM meta WHERE key LIKE 'kv:%'")}
+
+    @app.post("/api/kv")
+    def kv_set(kv: KV):
+        if not re.fullmatch(r"(reps|ui):[\w:.-]{1,80}", kv.key) or len(kv.value) > 2000:
+            raise HTTPException(400, "bad key or value")
+        c = conn()
+        db.set_meta(c, "kv:" + kv.key, kv.value)
+        c.commit()
+        return {"ok": True}
 
     @app.get("/api/next")
     def next_card(exclude: int | None = None, opening: str | None = None):
@@ -196,7 +221,12 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
 
     @app.get("/api/job")
     def job_status():
-        return job | {"username": db.get_meta(conn(), "username", "")}
+        from .analyse import find_stockfish
+        try:
+            sf = bool(find_stockfish())
+        except SystemExit:
+            sf = False
+        return job | {"username": db.get_meta(conn(), "username", ""), "stockfish": sf}
 
     @app.get("/review")
     def review_page():
@@ -353,6 +383,90 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         book = positions()
         return {"lines": out, "over": board.is_game_over(),
                 "opening": book.get(board.epd()) or None}
+
+    # ---------- Opening reps: your games, opponent sidelines, your repertoire ----------
+    sans_cache: dict[str, list[str]] = {}
+
+    def game_sans(gid: str, pgn: str) -> list[str]:
+        if gid not in sans_cache:
+            g = chess.pgn.read_game(io.StringIO(pgn))
+            b, out = g.board(), []
+            for mv in g.mainline_moves():
+                out.append(b.san(mv))
+                b.push(mv)
+            sans_cache[gid] = out
+        return sans_cache[gid]
+
+    @app.get("/api/reps/info")
+    def reps_info(side: str, moves: str):
+        """Where your games (as `side`) left this line, and the opponent moves
+        that leave it (from your games and the opening book)."""
+        from .book import popularity, positions
+        line = moves.split()
+        mine = (lambda i: i % 2 == 0) if side == "white" else (lambda i: i % 2 == 1)
+        left: dict[tuple, dict] = {}
+        opp: dict[int, dict[str, int]] = {}
+        followed = 0
+        for r in conn().execute("SELECT id, pgn FROM games WHERE user_color = ?", (side,)):
+            sans = game_sans(r["id"], r["pgn"])
+            i = 0
+            while i < len(line) and i < len(sans) and sans[i] == line[i]:
+                i += 1
+            if i < 2:  # never entered this opening
+                continue
+            followed += 1
+            if i >= len(line) or i >= len(sans):
+                continue
+            if mine(i):
+                e = left.setdefault((i, sans[i]), {"ply": i, "played": sans[i], "games": []})
+                e["games"].append(r["id"])
+            else:
+                opp.setdefault(i, {}).setdefault(sans[i], 0)
+                opp[i][sans[i]] += 1
+        book, b, alts = positions(), chess.Board(), {}
+        for i, san in enumerate(line):
+            if not mine(i) and i >= 1:
+                cands = {s: {"san": s, "games": n, "book": None} for s, n in opp.get(i, {}).items()}
+                for mv in b.legal_moves:
+                    s = b.san(mv)
+                    b.push(mv)
+                    if s != san and b.epd() in book:
+                        cands.setdefault(s, {"san": s, "games": 0, "book": None})["book"] = book[b.epd()]
+                    b.pop()
+                # moves your opponents played first, then the most-studied book moves
+                ranked = sorted(cands.values(), key=lambda c: (-c["games"], -popularity(line[:i] + [c["san"]])))
+                if ranked:
+                    alts[i] = ranked[:3]
+            b.push_san(san)
+        return {"followed": followed,
+                "you_left": sorted(({**e, "count": len(e["games"]), "games": e["games"][:5]}
+                                    for e in left.values()), key=lambda e: -e["count"]),
+                "opp_alts": alts}
+
+    @app.get("/api/reps/mine")
+    def reps_mine():
+        """Your repertoire (★ moves from game review) as rep lines."""
+        import hashlib
+        from .book import positions
+        book = positions()
+        rows = [dict(r) for r in conn().execute("SELECT color, line, move_san FROM repertoire")]
+        lines = [(r["color"], (r["line"] or "").split() + [r["move_san"]]) for r in rows]
+        out = []
+        for color, mv in lines:
+            if any(c == color and len(o) > len(mv) and o[:len(mv)] == mv for c, o in lines):
+                continue  # a longer line already covers this one
+            b, name = chess.Board(), ""
+            for s in mv:
+                b.push_san(s)
+                name = book.get(b.epd()) or name
+            mine_ply = lambda i: (i % 2 == 0) == (color == "white")
+            out.append({
+                "id": "mine-" + hashlib.sha1((color + " ".join(mv)).encode()).hexdigest()[:8],
+                "name": f"{name or 'Your line'}: …{' '.join(mv[-3:])}", "side": color, "mine": True,
+                "moves": [[s, "Your ★ repertoire move." if i == len(mv) - 1
+                           else "What you played in that game." if mine_ply(i)
+                           else "Your opponent's move in that game."] for i, s in enumerate(mv)]})
+        return out
 
     @app.get("/api/weak")
     def weak():

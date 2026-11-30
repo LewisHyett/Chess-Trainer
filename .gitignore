@@ -36,3 +36,8 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# --- Windows app build output ---
+build/
+dist/
+*.spec

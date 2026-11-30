@@ -115,7 +115,7 @@ def main():
     assert rv["moves"][0]["book"] == "King's Pawn Game", rv["moves"][0]
     f6 = rv["moves"][3]
     assert f6["san"] == "f6" and f6["book"] and f6["verdict"] in ("mistake", "blunder", "inaccuracy"), f6
-    qgd = next(g["id"] for g in client.get("/api/games").json() if g["opening"].startswith("Queens"))
+    qgd = next(g["id"] for g in client.get("/api/games").json() if g["opening"].startswith("Queen's"))
     assert all(m["verdict"] in ("book", None) for m in
                client.get("/api/review", params={"id": qgd}).json()["moves"][:8]), "QGD theory is book"
     bad = next(m for m in rv["moves"] if m["mine"] and m["verdict"] != "good")

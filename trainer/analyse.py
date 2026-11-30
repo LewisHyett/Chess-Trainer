@@ -10,6 +10,7 @@ import json
 import io
 import os
 import shutil
+import subprocess
 
 import chess
 import chess.engine
@@ -47,7 +48,9 @@ class Evaluator:
     def __init__(self, conn, engine_path: str, depth: int, multipv: int = 3,
                  threads: int = 2, hash_mb: int = 128):
         self.conn, self.depth, self.multipv = conn, depth, multipv
-        self.engine = chess.engine.SimpleEngine.popen_uci(engine_path)
+        # No console window per engine start (the Windows app has no console to share)
+        no_window = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        self.engine = chess.engine.SimpleEngine.popen_uci(engine_path, **no_window)
         self.engine.configure({"Threads": threads, "Hash": hash_mb})
         self.hits = self.misses = 0
         self.want_pv = False  # review asks for the engine line; old cache entries lack it

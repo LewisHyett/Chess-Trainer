@@ -1,8 +1,10 @@
 /* Shared look for every page. */
 :root { --bg:#f6f4ef; --fg:#222; --muted:#666; --ok:#2e7d32; --bad:#c62828; --warn:#b26a00; --card:#fff; --sel:#ffe08a; }
+/* dark: follows Windows unless the ◐ button picked light or dark */
 @media (prefers-color-scheme: dark) {
-  :root { --bg:#1d1f21; --fg:#e8e6e3; --muted:#9c9c9c; --card:#2a2c2f; --ok:#66bb6a; --bad:#ef5350; --warn:#ffb74d; --sel:#5a4a12; }
+  :root:not([data-theme="light"]) { --bg:#1d1f21; --fg:#e8e6e3; --muted:#9c9c9c; --card:#2a2c2f; --ok:#66bb6a; --bad:#ef5350; --warn:#ffb74d; --sel:#5a4a12; color-scheme:dark; }
 }
+:root[data-theme="dark"] { --bg:#1d1f21; --fg:#e8e6e3; --muted:#9c9c9c; --card:#2a2c2f; --ok:#66bb6a; --bad:#ef5350; --warn:#ffb74d; --sel:#5a4a12; color-scheme:dark; }
 body { margin:0; font:16px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
 nav { max-width:1400px; margin:0 auto; padding:14px 24px 0; display:flex; gap:6px; flex-wrap:wrap; }
 nav a { color:inherit; text-decoration:none; padding:6px 12px; border-radius:8px; }
@@ -44,3 +46,22 @@ button.primary:hover:not(:disabled) { background:#1f6cc4; }
 #evalwhite { position:absolute; left:0; right:0; bottom:0; background:#f2f2f2; transition:height .3s; }
 #evaltext { position:absolute; left:0; right:0; font-size:11px; font-weight:700; text-align:center; }
 .sq-last { background-image:linear-gradient(rgba(255, 214, 0, .42), rgba(255, 214, 0, .42)); }
+
+/* --- top-menu tools, shortcuts panel, Stockfish warning --- */
+#navtools { display:flex; gap:4px; }
+#jobpill + #navtools { margin-left:8px; }
+#navtools button { padding:3px 9px; font-size:14px; border-color:transparent; }
+#keys { position:fixed; inset:0; background:#0006; display:grid; place-items:center; z-index:20; }
+#keys[hidden] { display:none; }
+#keys .panel { min-width:300px; box-shadow:0 8px 30px #0005; }
+#keys table { margin:10px 0 14px; border-collapse:collapse; }
+#keys td { padding:4px 10px 4px 0; }
+kbd { font:13px ui-monospace, monospace; border:1px solid #8888; border-bottom-width:2px; border-radius:5px; padding:1px 6px; }
+#sfbanner { max-width:1400px; margin:10px auto 0; padding:10px 14px; box-sizing:border-box; border-radius:8px;
+            background:var(--warn); color:#000; font-size:14px; }
+#sfbanner[hidden] { display:none; }
+a.btn { display:inline-block; padding:4px 12px; border-radius:8px; border:1px solid #257de0; color:#257de0;
+        text-decoration:none; font-size:14px; margin-left:6px; white-space:nowrap; }
+a.btn:hover { background:#257de0; color:#fff; }
+.flash-ok { box-shadow:inset 0 0 0 4px var(--ok) !important; }
+.flash-bad { box-shadow:inset 0 0 0 4px var(--bad) !important; }

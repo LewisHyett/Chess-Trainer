@@ -39,7 +39,7 @@ def _analyse(conn, a):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="trainer", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--db", default=str(db.DEFAULT_DB), help="SQLite file (default trainer.db)")
+    p.add_argument("--db", default=str(db.DEFAULT_DB), help=f"SQLite file (default {db.DEFAULT_DB})")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def fetch_args(sp):
@@ -91,6 +91,8 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     conn = db.connect(a.db)
+    from .fetch import tidy_existing_names
+    tidy_existing_names(conn)
 
     if a.cmd == "fetch":
         _fetch(conn, a)
