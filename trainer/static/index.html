@@ -29,6 +29,7 @@
       <svg id="arrows" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
         <defs>
           <marker id="head-best" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#2e9b3a"/></marker>
+          <marker id="head-played" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#d23c3c"/></marker>
         </defs>
         <g id="arrow-lines"></g>
       </svg></div>
@@ -114,29 +115,30 @@ async function submit(uci) {
   flash(res.correct, uci);
   const when = res.interval === 0 ? 'again today' : `in ${res.interval} day${res.interval > 1 ? 's' : ''}`;
   clearHint(); $('hint').hidden = $('giveup').hidden = true;
+  // the move you played in the real game (red arrow), unless it was the best move anyway
+  const inGame = res.played_san !== res.best_san && new Chess(card.fen).move(res.played_san);
+  const worse = inGame ? `In your game you played ${res.played_san}` +
+    (res.cp_loss ? `, about ${(res.cp_loss / 100).toFixed(1)} pawns worse` : '') + '. ' : '';
   if (res.correct) {
     session.right++; session.streak++;
     $('feedback').className = 'ok';
-    $('feedback').textContent = `✓ Correct — ${res.best_san}. Next review ${when}.` +
+    $('feedback').textContent = `✓ Correct — ${res.best_san}. ${worse}Next review ${when}.` +
       (session.streak > 1 ? ` 🔥 ${session.streak} in a row` : '');
-    autoNext = setTimeout(loadNext, 1300);  // right answers move on by themselves
-    hist.push({ fen: game.fen(), label: `${res.best_san} (best move)` });
-    pos = hist.length - 1; showPos(false);
+    autoNext = setTimeout(loadNext, inGame ? 4000 : 1300);  // right answers move on by themselves
   } else {
     session.streak = 0;
     $('feedback').className = 'bad';
-    $('feedback').textContent =
-      `✗ The best move was ${res.best_san}. In your game you played ${res.played_san}` +
-      (res.cp_loss ? `, about ${(res.cp_loss / 100).toFixed(1)} pawns worse` : '') + `. This one comes back ${when}.`;
-    // Back to the puzzle position with a green arrow for the right move; ▶ shows it played.
-    game.load(card.fen);
-    const u = res.best_uci;
-    answer = [{ from: u.slice(0, 2), to: u.slice(2, 4), kind: 'best' }];
-    const after = new Chess(card.fen);
-    after.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || 'q' });
-    hist.push({ fen: after.fen(), label: `${res.best_san} (best move)` });
-    setTimeout(() => { pos = puzzle; showPos(); }, 400);
+    $('feedback').textContent = `✗ The best move was ${res.best_san}. ${worse}This one comes back ${when}.`;
   }
+  // Back to the puzzle position: green arrow = best move, red = your game move; ▶ shows the best move played.
+  game.load(card.fen);
+  const u = res.best_uci;
+  answer = [{ from: u.slice(0, 2), to: u.slice(2, 4), kind: 'best' }];
+  if (inGame) answer.push({ from: inGame.from, to: inGame.to, kind: 'played' });
+  const after = new Chess(card.fen);
+  after.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || 'q' });
+  hist.push({ fen: after.fen(), label: `${res.best_san} (best move)` });
+  setTimeout(() => { pos = puzzle; showPos(); }, 400);
   $('next').hidden = false;
   $('next').focus();
   refreshStats();
@@ -224,14 +226,15 @@ function showPos(animate = true) {
   let label = `${hist[pos].label}  (${pos}/${hist.length - 1})`;
   if (pos < puzzle && !locked) label += ' — press ⏭ to get back and answer';
   if (pos === puzzle && !locked) label = 'Your turn — drag a piece';
-  if (pos === puzzle && answer.length) label = 'Green arrow = the best move. Press ▶ to see it played.';
+  if (pos === puzzle && answer.length) label = (answer.length > 1 ? 'Green = best move, red = what you played in your game.'
+    : 'Green arrow = the best move.') + ' Press ▶ to see the best move played.';
   $('navlabel').textContent = label;
 }
 const stopAuto = () => clearTimeout(autoNext);  // stepping through moves cancels the auto-advance
 $('nav-first').onclick = () => { stopAuto(); pos = 0; showPos(); };
 $('nav-prev').onclick = () => { stopAuto(); pos--; showPos(); };
-$('nav-next').onclick = () => { pos++; showPos(); };
-$('nav-last').onclick = () => { pos = puzzle; showPos(); };
+$('nav-next').onclick = () => { stopAuto(); pos++; showPos(); };
+$('nav-last').onclick = () => { stopAuto(); pos = puzzle; showPos(); };
 
 function clearHint() { document.querySelectorAll('#board .square-hint').forEach(e => e.classList.remove('square-hint')); }
 $('hint').onclick = () => {
@@ -286,7 +289,7 @@ window.addEventListener('resize', () => { board.resize(); drawArrows(); });
 $('next').onclick = () => { if ($('next').dataset.keep) { keepGoing = true; delete $('next').dataset.keep; } loadNext(); };
 document.addEventListener('keydown', e => {
   if (e.target.tagName !== 'INPUT' && e.key === 'ArrowLeft') { stopAuto(); pos--; showPos(); }
-  if (e.target.tagName !== 'INPUT' && e.key === 'ArrowRight') { pos++; showPos(); }
+  if (e.target.tagName !== 'INPUT' && e.key === 'ArrowRight') { stopAuto(); pos++; showPos(); }
   if ((e.key === 'Enter' || e.key === ' ') && !$('next').hidden && e.target.tagName !== 'INPUT') { e.preventDefault(); $('next').click(); }
   if (e.key === 'h' && e.target.tagName !== 'INPUT') $('hint').click();
 });

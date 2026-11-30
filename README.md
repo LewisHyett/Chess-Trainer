@@ -66,8 +66,9 @@ a single file you can copy anywhere and double-click. The trainer opens in its o
 window, with Stockfish included. It keeps itself up to date: when a newer release is
 out it downloads it in the background, and the new version starts the next time you
 open the app (hover the **?** button to see your version). To build your own, click "Run workflow" on the
-repository's Actions tab and download the files from that run. Without building,
-double-click `ChessTrainer.pyw` (needs `pip install pywebview`).
+repository's Actions tab and download the files from that run. To try changes before
+pushing them, double-click **`Test app.bat`**: it opens the same window from the code in
+this folder (needs a `.venv` with `pip install -r requirements.txt pywebview`).
 
 On Windows the app and the browser version share one database,
 `%LOCALAPPDATA%\ChessTrainer\trainer.db` (an old `trainer.db` in the project folder is
