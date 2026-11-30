@@ -120,7 +120,38 @@ def check_chesscom_cap():
     print("chess.com: capped sync kept the newest games")
 
 
+def check_update():
+    """Auto-update: version compare, verified download, swap after exit."""
+    import hashlib, sys, time
+    from pathlib import Path
+    from trainer import update
+    assert update.newer("v1.0.10", "v1.0.9") and not update.newer("v1.0.4", "v1.0.4")
+    assert not update.newer("v9.0.0", None), "running from source never updates"
+    if sys.platform != "win32":
+        return
+    exe = Path(tempfile.mkdtemp()) / "Chess Trainer.exe"
+    exe.write_bytes(b"old app")
+    body = b"new app"
+    asset = {"name": update.ASSET, "size": len(body), "browser_download_url": "https://x/app.exe",
+             "digest": "sha256:" + hashlib.sha256(body).hexdigest()}
+    rel = {"tag_name": "v1.0.9", "assets": [asset]}
+    fetch.SESSION.get = lambda url, **kw: FakeResp(rel) if url == update.LATEST else type("R", (), {"content": body})()
+    note, new = update.download(exe, current="v1.0.3")
+    assert new and new.read_bytes() == body and "v1.0.9" in note, note
+    assert update.download(exe, current="v1.0.9") == ("", None), "already newest"
+    asset["digest"] = "sha256:00"
+    assert update.download(exe, current="v1.0.3") == ("", None), "corrupt download is ignored"
+    update.swap_on_exit(new, exe)
+    for _ in range(50):
+        if exe.read_bytes() == body:
+            break
+        time.sleep(0.2)
+    assert exe.read_bytes() == body and not new.exists(), "swap didn't happen"
+    print("update: download checked and swapped in")
+
+
 def main():
+    check_update()
     check_lichess_cap()
     fetch.SESSION.get = fake_get
     fetch.time.sleep = lambda s: None
@@ -188,7 +219,13 @@ def main():
     assert client.get("/api/bestmove", params={"fen": chess.STARTING_FEN}).json()["uci"]
     ex = client.get("/api/lines", params={"fen": chess.STARTING_FEN, "n": 3}).json()
     assert len(ex["lines"]) == 3 and all(l["san"] and l["pv"] for l in ex["lines"]), ex
-    for page in ("/review", "/weak", "/reps", "/static/vendor/chess.min.js", "/static/openings.json"):
+    t = client.get("/api/tree", params={"color": "white"}).json()
+    kids = {k["san"]: k for k in t["kids"]}
+    assert t["games"] == 6 and kids["e4"]["loss"] == 3 and kids["d4"]["win"] == 3 and t["yours"], t
+    t = client.get("/api/tree", params={"color": "white", "moves": "d4"}).json()
+    assert not t["yours"] and t["kids"][0]["san"] == "d5" and t["kids"][0]["opening"], t
+    assert client.get("/api/tree", params={"color": "white", "moves": "e5"}).status_code == 400
+    for page in ("/review", "/weak", "/reps", "/tree", "/static/vendor/chess.min.js", "/static/openings.json"):
         assert client.get(page).status_code == 200, page
 
     # every Opening Reps line must be legal

@@ -9,11 +9,12 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import uvicorn
 import webview
 
-from trainer import db
+from trainer import db, update
 from trainer.server import create_app
 
 TITLE = "Chess Trainer"
@@ -52,6 +53,12 @@ def main():
     else:
         sys.exit("Server did not start")
 
+    # download a newer release in the background; it's swapped in when the window closes
+    exe, pending = Path(sys.executable), {}
+    def check_update():
+        app.state.update_note, pending["new"] = update.download(exe)
+    threading.Thread(target=check_update, daemon=True).start()
+
     try:
         size = json.loads(SIZE_FILE.read_text())
     except (OSError, ValueError):
@@ -67,6 +74,8 @@ def main():
     win.events.closing += remember_size
     webview.start()
     server.should_exit = True
+    if pending.get("new"):
+        update.swap_on_exit(pending["new"], exe)
 
 
 if __name__ == "__main__":

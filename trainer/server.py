@@ -87,6 +87,10 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
     def weak_page():
         return FileResponse(STATIC / "weak.html")
 
+    @app.get("/tree")
+    def tree_page():
+        return FileResponse(STATIC / "tree.html")
+
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
@@ -238,8 +242,10 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         except SystemExit:
             sf = False
         c = conn()
+        from .version import VERSION
         return job | {"username": db.get_meta(c, "username", ""), "stockfish": sf,
-                      "max_games": _max_games(c)}
+                      "max_games": _max_games(c), "version": VERSION,
+                      "update": getattr(app.state, "update_note", "")}
 
     @app.get("/review")
     def review_page():
@@ -471,6 +477,39 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
                 "you_left": sorted(({**e, "count": len(e["games"]), "games": e["games"][:5]}
                                     for e in left.values()), key=lambda e: -e["count"]),
                 "opp_alts": alts}
+
+    @app.get("/api/tree")
+    def tree(color: str, moves: str = ""):
+        """Your games as `color` that reach this line, and the moves played next with your results."""
+        from .book import positions
+        line = moves.split()
+        b = chess.Board()
+        try:
+            for s in line:
+                b.push_san(s)
+        except ValueError:
+            raise HTTPException(400, "illegal moves")
+        here = {"games": 0, "win": 0, "draw": 0, "loss": 0}
+        kids: dict[str, dict] = {}
+        for r in conn().execute("SELECT id, pgn, result FROM games WHERE user_color = ?", (color,)):
+            sans = game_sans(r["id"], r["pgn"])
+            if sans[:len(line)] != line:
+                continue
+            here["games"] += 1
+            here[r["result"]] += 1
+            if len(sans) > len(line):
+                k = kids.setdefault(sans[len(line)], {"san": sans[len(line)], "games": 0,
+                                                      "win": 0, "draw": 0, "loss": 0})
+                k["games"] += 1
+                k[r["result"]] += 1
+        book = positions()
+        for k in kids.values():
+            b.push_san(k["san"])
+            k["opening"] = book.get(b.epd()) or None
+            b.pop()
+        return {"fen": b.fen(), "opening": book.get(b.epd()) or None, **here,
+                "yours": (len(line) % 2 == 0) == (color == "white"),  # whose move comes next
+                "kids": sorted(kids.values(), key=lambda k: -k["games"])}
 
     @app.get("/api/reps/mine")
     def reps_mine():

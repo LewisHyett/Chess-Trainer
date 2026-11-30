@@ -71,6 +71,7 @@ window.sfx = kind => {
     '/reps': [['← / →', 'Step back / forward'], ['H', 'Hint'], ['Enter', 'Next rep']],
     '/review': [['← / →', 'Previous / next move'], ['M', 'Next mistake']],
     '/weak': [['Esc', 'Close the side panel']],
+    '/tree': [['←', 'Back one move'], ['Enter', 'Follow the selected move']],
   }[location.pathname] || [];
   const panel = document.createElement('div');
   panel.id = 'keys'; panel.hidden = true;
@@ -98,12 +99,13 @@ window.sfx = kind => {
     try {
       const j = await fetch('/api/job').then(r => r.json());
       banner.hidden = j.stockfish !== false;
+      keysbtn.title = `Keyboard shortcuts (?) · version ${j.version || 'from source'}`;
       const last = (j.log.at(-1) || '').trim();
       if (j.running) {
         pill.innerHTML = '<span class="spin"></span>' + last.replace(/[<>&]/g, '').slice(0, 60);
         pill.title = 'Fetching and analysing games in the background. Pages fill in as it goes.';
       } else {
-        pill.textContent = wasRunning ? '✓ Games up to date' : '';
+        pill.textContent = wasRunning ? '✓ Games up to date' : (j.update || '');
       }
       wasRunning = j.running;
       setTimeout(poll, j.running ? 2000 : 15000);

@@ -63,7 +63,9 @@ If Stockfish isn't on your PATH (common on Windows), point to it:
 
 Download **ChessTrainer-Windows.exe** from the Releases page (see Download above):
 a single file you can copy anywhere and double-click. The trainer opens in its own
-window, with Stockfish included. To build your own, click "Run workflow" on the
+window, with Stockfish included. It keeps itself up to date: when a newer release is
+out it downloads it in the background, and the new version starts the next time you
+open the app (hover the **?** button to see your version). To build your own, click "Run workflow" on the
 repository's Actions tab and download the files from that run. Without building,
 double-click `ChessTrainer.pyw` (needs `pip install pywebview`).
 

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opening tree</title>
+<link rel="stylesheet" href="/static/vendor/chessboard.min.css">
+<link rel="stylesheet" href="/static/common.css">
+<link rel="icon" href="/static/icon.ico">
+<style>
+  :root { --board:min(calc(100vh - 140px), 640px); }
+  .sides { display:flex; gap:6px; margin-bottom:12px; }
+  .sides button.on { background:#257de0; border-color:#257de0; color:#fff; }
+  #path { font:15px ui-monospace, monospace; margin:0 0 6px; line-height:1.9; }
+  #path a { cursor:pointer; padding:1px 3px; border-radius:4px; text-decoration:none; }
+  #path a:hover { background:rgba(127,127,127,.15); }
+  #path a.cur { background:var(--sel); }
+  h2 { font-size:18px; margin:4px 0 2px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:8px; }
+  td, th { padding:6px; text-align:left; border-bottom:1px solid #8882; }
+  th { color:var(--muted); font-weight:500; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover td, tbody tr:focus td { background:rgba(127,127,127,.12); }
+  .san { font-weight:700; font-family:ui-monospace, monospace; }
+  .wdl { display:flex; height:12px; width:110px; border-radius:3px; overflow:hidden; background:#8883; }
+  .wdl i { display:block; } .w { background:#2e7d32; } .d { background:#999; } .l { background:#c62828; }
+  .good { color:var(--ok); font-weight:600; } .poor { color:var(--bad); font-weight:600; }
+  .name { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<nav><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree" class="here">Opening tree</a></nav>
+<main>
+  <div><div id="board"></div></div>
+  <div class="panel">
+    <div class="sides"><button data-side="white">You play White</button><button data-side="black">You play Black</button>
+      <button id="back" title="Back one move (←)" style="margin-left:auto">◀ Back</button></div>
+    <p id="path"></p>
+    <h2 id="title"></h2>
+    <p class="muted" id="summary"></p>
+    <div id="next"></div>
+  </div>
+</main>
+<script src="/static/vendor/jquery.min.js"></script>
+<script src="/static/vendor/chessboard.min.js"></script>
+<script src="/static/common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const q = new URLSearchParams(location.search);
+let side = q.get('color') === 'black' ? 'black' : 'white';
+let line = (q.get('moves') || '').split(' ').filter(Boolean);
+const board = Chessboard('board', { pieceTheme: '/static/vendor/pieces/{piece}.png', position: 'start' });
+window.addEventListener('resize', () => board.resize());
+
+const pct = x => Math.round(100 * x) + '%';
+const score = n => n.games ? (n.win + 0.5 * n.draw) / n.games : 0;
+const num = i => i % 2 ? `${(i + 1) / 2}…` : `${i / 2 + 1}.`;
+const wdl = n => `<span class="wdl" title="${n.win} won, ${n.draw} drawn, ${n.loss} lost">` +
+  [['w', n.win], ['d', n.draw], ['l', n.loss]].map(([c, v]) => `<i class="${c}" style="width:${100 * v / n.games}%"></i>`).join('') + '</span>';
+const scored = n => { const s = score(n); return `<span class="${n.games >= 3 ? (s < 0.4 ? 'poor' : s >= 0.6 ? 'good' : '') : ''}">${pct(s)}</span>`; };
+
+async function show() {
+  history.replaceState(null, '', `/tree?color=${side}` + (line.length ? `&moves=${encodeURIComponent(line.join(' '))}` : ''));
+  document.querySelectorAll('.sides [data-side]').forEach(b => b.classList.toggle('on', b.dataset.side === side));
+  board.orientation(side);
+  $('back').disabled = !line.length;
+  $('path').innerHTML = `<a data-n="0"${line.length ? '' : ' class="cur"'}>Start</a> ` + line.map((s, i) =>
+    (i % 2 ? '' : `<span class="muted">${num(i)}</span>`) + `<a data-n="${i + 1}"${i === line.length - 1 ? ' class="cur"' : ''}>${esc(s)}</a>`).join(' ');
+  const want = side + line.join(' ');
+  const r = await fetch(`/api/tree?color=${side}&moves=${encodeURIComponent(line.join(' '))}`).then(r => r.json());
+  if (want !== side + line.join(' ')) return;  // clicked on meanwhile
+  board.position(r.fen);
+  $('title').textContent = r.opening || (line.length ? 'Your games from here' : `All your games as ${side}`);
+  if (!r.games) {
+    $('summary').textContent = `None of your games as ${side} reached this position.`;
+    $('next').innerHTML = '';
+    return;
+  }
+  $('summary').innerHTML = `${r.games} game${r.games > 1 ? 's' : ''} · ${r.win} won, ${r.draw} drawn, ${r.loss} lost · you scored ${scored(r)}`;
+  const who = r.yours ? 'Your moves here' : "Your opponents' replies";
+  $('next').innerHTML = !r.kids.length ? '<p class="muted">The games end here.</p>' :
+    `<table><thead><tr><th>${who}</th><th class="num">Games</th><th></th><th class="num">Your score</th><th>Opening</th></tr></thead><tbody>` +
+    r.kids.map(k => `<tr tabindex="0" data-san="${esc(k.san)}"><td class="san">${num(line.length)}${esc(k.san)}</td>
+      <td class="num">${k.games} <span class="muted">(${pct(k.games / r.games)})</span></td><td>${wdl(k)}</td>
+      <td class="num">${scored(k)}</td><td class="name">${esc(k.opening || '')}</td></tr>`).join('') + '</tbody></table>' +
+    '<p class="muted" style="font-size:13px">Click a move to follow it. Score = your points per game (a draw is half). Red under 40%, green 60% or more, from 3 games.</p>';
+}
+
+$('next').addEventListener('click', e => { const tr = e.target.closest('tr[data-san]'); if (tr) { line.push(tr.dataset.san); show(); } });
+$('next').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-san]'); if (tr && e.key === 'Enter') { line.push(tr.dataset.san); show(); } });
+$('path').addEventListener('click', e => { const a = e.target.closest('a[data-n]'); if (a) { line = line.slice(0, +a.dataset.n); show(); } });
+document.querySelectorAll('.sides [data-side]').forEach(b => b.onclick = () => { side = b.dataset.side; line = []; show(); });
+$('back').onclick = () => { line.pop(); show(); };
+document.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' && line.length && e.target.tagName !== 'INPUT') { line.pop(); show(); } });
+show();
+</script>
+</body>
+</html>
