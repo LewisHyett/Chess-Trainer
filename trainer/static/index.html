@@ -18,12 +18,10 @@
   .stats div { background:rgba(127,127,127,.1); border-radius:8px; padding:8px 12px; flex:1; }
   .stats b { display:block; font-size:20px; color:var(--fg); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  details { margin-top:18px; border-top:1px solid #8884; padding-top:12px; }
-  summary { cursor:pointer; color:var(--muted); font-size:14px; }
 </style>
 </head>
 <body>
-<nav><a href="/today">Today</a><a href="/" class="here">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
+<nav><a href="/today">Home</a><a href="/" class="here">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
 <main>
   <div><div style="position:relative"><div id="board"></div>
       <svg id="arrows" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
@@ -58,21 +56,6 @@
     <p id="repsdue" hidden style="margin:14px 0 0"></p>
     <p class="muted" style="margin:18px 0 6px">Only drill one opening (optional)</p>
     <input id="filter" placeholder="e.g. Caro-Kann">
-    <details id="gamesbox">
-      <summary>Your games: download, analyse, import (<span id="s-games">–</span> games)</summary>
-      <p class="muted" style="margin:10px 0 6px">New games are fetched automatically when the trainer starts.</p>
-      <input id="user" placeholder="Chess.com username">
-      <label class="muted" style="display:block;margin-top:8px">Use your newest
-        <input id="maxgames" type="number" min="0" step="50" style="width:6em"> games
-        <span title="Analysis takes about 3 seconds a game. 0 = every game.">(0 = all)</span></label>
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-      <button id="sync">Get new games + analyse</button>
-      <button id="analyse">Analyse only</button>
-      <button id="importBtn">Import PGN file…</button>
-      <input type="file" id="pgnfile" accept=".pgn" hidden>
-    </div>
-    <pre id="joblog" class="muted" style="white-space:pre-wrap;margin:10px 0 0;font-size:13px"></pre>
-    </details>
   </div>
 </main>
 
@@ -178,11 +161,10 @@ async function loadNext() {
   card = c;
   if (!card && !stats.games) {
     $('title').textContent = "Welcome! Let's get your games";
-    $('subtitle').textContent = 'Enter your Chess.com username below and press "Get new games + analyse". ' +
+    $('subtitle').innerHTML = 'Download your games on the <a href="/today">Home</a> page first. ' +
       'Positions where you went wrong turn into drills here.';
     $('hint').hidden = $('giveup').hidden = true;
     $('line').textContent = '';
-    $('gamesbox').open = true; $('user').focus();
     locked = true;
     return;
   }
@@ -276,7 +258,6 @@ async function refreshStats() {
   $('s-goal').textContent = `${Math.min(s.done_today, GOAL)}/${GOAL}`;
   $('s-due').textContent = s.due;
   $('s-cards').textContent = s.cards;
-  $('s-games').textContent = s.games;
   $('s-session').textContent = `${session.right}/${session.total}`;
 }
 
@@ -294,33 +275,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'h' && e.target.tagName !== 'INPUT') $('hint').click();
 });
 let t; $('filter').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { lastId = null; loadNext(); }, 400); });
-async function job(body) {
-  const res = await fetch('/api/job', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: $('user').value, max_games: Math.max(0, +$('maxgames').value || 0), ...body }) });
-  if (!res.ok) { $('joblog').textContent = (await res.json()).detail; return; }
-  pollJob();
-}
-async function pollJob() {
-  const r = await fetch('/api/job');
-  if (!r.ok) { $('joblog').textContent = 'The trainer is running old code. Close its window and open it again.'; return; }
-  const j = await r.json();
-  if (!$('user').value) $('user').value = j.username || '';
-  if ($('maxgames').value === '') $('maxgames').value = j.max_games;
-  $('joblog').textContent = j.log.slice(-6).join('\n');
-  ['sync', 'analyse', 'importBtn'].forEach(id => $(id).disabled = j.running);
-  if (!j.username) $('gamesbox').open = true;  // first run: show where to enter the username
-  if (j.running) setTimeout(pollJob, 1500);
-  else if (j.log.length) { refreshStats(); if (!card) loadNext(); }
-}
-$('sync').onclick = () => job({ action: 'sync' });
-$('analyse').onclick = () => job({ action: 'analyse' });
-$('importBtn').onclick = () => $('pgnfile').click();
-$('pgnfile').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (f) job({ action: 'import', pgn: await f.text() });
-};
 $('filter').value = new URLSearchParams(location.search).get('opening') || '';  // from Weak areas
-pollJob();
 loadNext();
 store.ready.then(() => {  // Opening reps lines due for review (see reps.html)
   const today = new Date().toLocaleDateString('en-CA');

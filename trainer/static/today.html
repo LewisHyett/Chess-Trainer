@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Today</title>
+<title>Home</title>
 <link rel="stylesheet" href="/static/common.css">
 <link rel="icon" href="/static/icon.ico">
 <style>
@@ -24,8 +24,25 @@
 </style>
 </head>
 <body>
-<nav><a href="/today" class="here">Today</a><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
-<main class="wide"><div class="cards" id="cards"><p class="muted">Loading…</p></div></main>
+<nav><a href="/today" class="here">Home</a><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
+<main class="wide"><div class="cards" id="cards"><p class="muted">Loading…</p></div>
+<div class="cards" style="margin-top:16px">
+    <div class="panel" id="gamesbox">
+      <h2>Your games <span class="muted" id="s-games"></span></h2>
+      <p class="muted" style="margin:10px 0 6px">New games are fetched automatically when the trainer starts.</p>
+      <input id="user" placeholder="Chess.com username">
+      <label class="muted" style="display:block;margin-top:8px">Use your newest
+        <input id="maxgames" type="number" min="0" step="50" style="width:6em"> games
+        <span title="Analysis takes about 3 seconds a game. 0 = every game.">(0 = all)</span></label>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+      <button id="sync">Get new games + analyse</button>
+      <button id="analyse">Analyse only</button>
+      <button id="importBtn">Import PGN file…</button>
+      <input type="file" id="pgnfile" accept=".pgn" hidden>
+    </div>
+    <pre id="joblog" class="muted" style="white-space:pre-wrap;margin:10px 0 0;font-size:13px"></pre>
+    </div>
+</div></main>
 <script src="/static/common.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -37,10 +54,12 @@ async function load() {
   const [d] = await Promise.all([fetch('/api/today').then(r => r.json()), store.ready]);
   if (!d.games) {
     $('cards').innerHTML = `<div class="panel big"><div class="grow"><h2>Welcome! Let's get your games</h2>
-      <div class="muted">Enter your Chess.com username on the Drills page. Positions where you went wrong turn into drills.</div></div>
-      <a class="btn" href="/">Get started →</a></div>`;
+      <div class="muted">Enter your Chess.com username below and press "Get new games + analyse".
+      Positions where you went wrong turn into drills.</div></div></div>`;
+    $('user').focus();
     return;
   }
+  $('s-games').textContent = `· ${d.games} downloaded`;
   const done = Math.min(d.done_today, GOAL), left = Math.max(0, GOAL - d.done_today);
   const today = new Date().toLocaleDateString('en-CA');
   const repsDue = Object.entries(store.data).filter(([k, v]) => /^reps:.*:due$/.test(k) && v <= today).length;
@@ -54,8 +73,8 @@ async function load() {
       <div class="grow"><h2>Today's drills</h2><div class="muted">${goalText}${d.streak ? ` · 🔥 ${d.streak}-day streak` : ''}</div></div>
       ${d.due ? `<a class="btn" href="/">${d.done_today ? 'Continue' : 'Start'} →</a>` : ''}
     </div>
-    <div class="panel"><h2>Up next</h2>${d.next.length ? d.next.map(c => `<div class="q"><span>${esc(c.opening || 'Unknown opening')}</span>
-      ${c.occurrences > 1 ? `<span class="pill">${c.occurrences}× wrong</span>` : c.reps === 0 ? '<span class="muted">new</span>' : ''}</div>`).join('')
+    <div class="panel"><h2>Your next drills</h2><p class="muted" style="margin:0 0 4px">Positions from your games, most urgent first.</p>${d.next.length ? d.next.map(c => `<div class="q"><span>${esc(c.opening || 'Unknown opening')}</span>
+      ${c.occurrences > 1 ? `<span class="pill">missed in ${c.occurrences} games</span>` : c.reps === 0 ? '<span class="muted">first time</span>' : ''}</div>`).join('')
       : '<p class="muted">Nothing due right now.</p>'}</div>
     <div class="panel"><h2>Opening reps</h2><p class="muted">${repsDue ? `${plural(repsDue, 'line')} due for review.` : 'No lines due. Learn a new one?'}</p>
       <a class="btn" href="/reps">${repsDue ? 'Practise' : 'Open reps'} →</a></div>
@@ -66,7 +85,34 @@ async function load() {
       vs ${esc(g.opponent)} as ${g.user_color}${g.played_at ? ` · ${new Date(g.played_at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}<br>${esc(g.opening || '')}</p>
       <a class="btn" href="/review?game=${encodeURIComponent(g.id)}">${g.reviewed ? 'See the review' : 'Review it'} →</a></div>` : ''}`;
 }
+let wasJob = false;
+async function job(body) {
+  const res = await fetch('/api/job', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('user').value, max_games: Math.max(0, +$('maxgames').value || 0), ...body }) });
+  if (!res.ok) { $('joblog').textContent = (await res.json()).detail; return; }
+  pollJob();
+}
+async function pollJob() {
+  const r = await fetch('/api/job');
+  if (!r.ok) { $('joblog').textContent = 'The trainer is running old code. Close its window and open it again.'; return; }
+  const j = await r.json();
+  if (!$('user').value) $('user').value = j.username || '';
+  if ($('maxgames').value === '') $('maxgames').value = j.max_games;
+  $('joblog').textContent = j.log.slice(-6).join('\n');
+  ['sync', 'analyse', 'importBtn'].forEach(id => $(id).disabled = j.running);
+  if (j.running) setTimeout(pollJob, 1500);
+  else if (j.log.length && wasJob) load();  // a job just finished: refresh the cards
+  wasJob = j.running;
+}
+$('sync').onclick = () => job({ action: 'sync' });
+$('analyse').onclick = () => job({ action: 'analyse' });
+$('importBtn').onclick = () => $('pgnfile').click();
+$('pgnfile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f) job({ action: 'import', pgn: await f.text() });
+};
 load();
+pollJob();
 </script>
 </body>
 </html>
