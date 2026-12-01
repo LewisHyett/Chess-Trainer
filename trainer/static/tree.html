@@ -35,6 +35,8 @@
   th[data-sort]:hover { color:var(--fg); }
   .boardwrap { position:relative; }
   #engine { margin:8px 0 0; font-size:14px; }
+  #engine a { cursor:pointer; padding:0 3px; border-radius:4px; text-decoration:none; }
+  #engine a:hover { background:rgba(127,127,127,.15); }
   #engine b { font-family:ui-monospace, monospace; }
   .note { background:rgba(127,127,127,.1); border-radius:8px; padding:8px 12px; margin:8px 0; font-size:14px; }
   h3 { font-size:15px; margin:18px 0 4px; }
@@ -76,6 +78,7 @@
   </div>
 </main>
 <script src="/static/vendor/jquery.min.js"></script>
+<script src="/static/vendor/chess.min.js"></script>
 <script src="/static/vendor/chessboard.min.js"></script>
 <script src="/static/common.js"></script>
 <script src="/static/arrows.js"></script>
@@ -86,7 +89,19 @@ const q = new URLSearchParams(location.search);
 let side = q.get('color') === 'black' ? 'black' : 'white';
 let line = (q.get('moves') || '').split(' ').filter(Boolean);
 let arrows = [];
-const board = Chessboard('board', { pieceTheme: '/static/vendor/pieces/{piece}.png', position: 'start' });
+const board = Chessboard('board', {
+  pieceTheme: '/static/vendor/pieces/{piece}.png', position: 'start', draggable: true,
+  // Make your own move on the board: it is added to the line like a click on a move in the table,
+  // so the breadcrumb, the ◀ Back button and ← all step back out of it.
+  onDragStart: (src, piece) => curKey === side + line.join(' ') && piece[0] === cur.fen.split(' ')[1],
+  onDrop: (src, dst) => {
+    if (src === dst) return;
+    const mv = new Chess(cur.fen).move({ from: src, to: dst, promotion: 'q' });
+    if (!mv) return 'snapback';
+    line.push(mv.san);
+    show();
+  },
+});
 window.addEventListener('resize', () => { board.resize(); drawArrows(); });
 
 const pct = x => Math.round(100 * x) + '%';
@@ -97,6 +112,7 @@ const wdl = n => `<span class="wdl" title="${n.win} won, ${n.draw} drawn, ${n.lo
 const scored = n => { const s = score(n); return `<span class="${n.games >= 3 ? (s < 0.4 ? 'poor' : s >= 0.6 ? 'good' : '') : ''}">${pct(s)}</span>`; };
 
 let cur = null;                       // the last answer from /api/tree
+let curKey = '';                      // side + line that `cur` answers (a drag waits until the board has caught up)
 let sort = { key: 'games', dir: -1 };  // table order: click a heading to change
 let engineOn = false;
 const engineLines = {};               // fen -> engine lines (White's view), so each position is asked once
@@ -182,18 +198,20 @@ function renderGames(r) {
 
 async function showEngine() {
   const fen = cur.fen;
-  if (!engineOn) { $('engine').innerHTML = ''; return; }
+  const wanted = () => engineOn || !cur.games;  // positions none of your games reached are always analysed
+  if (!wanted()) { $('engine').innerHTML = ''; return; }
   if (!engineLines[fen]) {
     $('engine').innerHTML = '<span class="muted"><span class="spin"></span>Asking Stockfish…</span>';
     const res = await fetch(`/api/lines?n=5&fen=${encodeURIComponent(fen)}`);
-    if (cur.fen !== fen || !engineOn) return;  // moved on meanwhile
+    if (cur.fen !== fen || !wanted()) return;  // moved on meanwhile
     if (!res.ok) { $('engine').innerHTML = `<span class="poor">${esc((await res.json().catch(() => ({}))).detail || 'The engine is not available.')}</span>`; return; }
     engineLines[fen] = (await res.json()).lines;
   }
   const ls = engineLines[fen];
-  $('engine').innerHTML = ls.length ? `<b>Engine:</b> ` + ls.map(l => `<b>${esc(l.san)}</b> ${evalText(l.cp)}`).join(' · ') +
+  $('engine').innerHTML = ls.length ? `<b>Engine:</b> ` + ls.map(l => `<a data-san="${esc(l.san)}" title="Play ${esc(l.san)}"><b>${esc(l.san)}</b></a> ${evalText(l.cp)}`).join(' · ') +
     ` <span class="muted">(White's view; +1.0 ≈ one pawn)</span>` : '<span class="muted">Game over here.</span>';
-  renderNext();
+  if (cur.games) renderNext();
+  else { arrows = ls[0] ? [{ from: ls[0].uci.slice(0, 2), to: ls[0].uci.slice(2, 4), kind: 'best' }] : []; drawArrows(); }
 }
 
 async function show() {
@@ -208,13 +226,15 @@ async function show() {
   const r = await fetch(`/api/tree?color=${side}&moves=${encodeURIComponent(line.join(' '))}`).then(r => r.json());
   if (want !== side + line.join(' ')) return;  // clicked on meanwhile
   cur = r;
+  curKey = want;
   board.position(r.fen);
   $('title').textContent = r.opening || (line.length ? 'Your games from here' : `All your games as ${side}`);
   $('engine').innerHTML = '';
   if (!r.games) {
-    $('summary').textContent = `None of your games as ${side} reached this position.`;
+    $('summary').textContent = `None of your games as ${side} reached this position, so Stockfish is analysing it. Click an engine move or drag a piece to play on; ◀ Back or ← steps out again.`;
     for (const id of ['next', 'trouble', 'games']) $(id).innerHTML = '';
     arrows = []; drawArrows();
+    showEngine();
     return;
   }
   $('summary').innerHTML = `${plural(r.games, 'game')} · ${r.win} won, ${r.draw} drawn, ${r.loss} lost · you scored ${scored(r)}`;
@@ -224,13 +244,14 @@ async function show() {
   showEngine();
 }
 
-$('eng').onclick = () => { engineOn = !engineOn; $('eng').classList.toggle('on', engineOn); if (cur?.games) showEngine(); if (!engineOn) renderNext(); };
+$('eng').onclick = () => { engineOn = !engineOn; $('eng').classList.toggle('on', engineOn); if (cur?.games) showEngine(); if (!engineOn && cur?.games) renderNext(); };
 $('next').addEventListener('click', e => {
   const h = e.target.closest('th[data-sort]');
   if (h) { sort = { key: h.dataset.sort, dir: sort.key === h.dataset.sort ? -sort.dir : (h.dataset.sort === 'san' ? 1 : -1) }; renderNext(); }
 });
 $('next').addEventListener('click', e => { const tr = e.target.closest('tr[data-san]'); if (tr) { line.push(tr.dataset.san); show(); } });
 $('next').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-san]'); if (tr && e.key === 'Enter') { line.push(tr.dataset.san); show(); } });
+$('engine').addEventListener('click', e => { const a = e.target.closest('a[data-san]'); if (a) { line.push(a.dataset.san); show(); } });
 $('path').addEventListener('click', e => { const a = e.target.closest('a[data-n]'); if (a) { line = line.slice(0, +a.dataset.n); show(); } });
 document.querySelectorAll('.sides [data-side]').forEach(b => b.onclick = () => { side = b.dataset.side; line = []; show(); findOpenings(); });
 
