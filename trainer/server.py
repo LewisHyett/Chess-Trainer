@@ -56,6 +56,30 @@ class Job(BaseModel):
         return v
 
 
+class ProfileId(BaseModel):
+    id: str = ""  # "" = your own (main) profile
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v and not USERNAME.fullmatch(v):
+            raise ValueError("bad user name")
+        return v
+
+
+class ProfileName(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = v.strip()
+        if not USERNAME.fullmatch(v):
+            raise ValueError("usernames use only letters, numbers, _ and -")
+        return v
+
+
 class MoveRef(BaseModel):
     game_id: str
     ply: int
@@ -105,8 +129,20 @@ def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) ->
             resp.headers["Cache-Control"] = "no-cache"
         return resp
 
+    # Each person (you, a friend you look up) is a profile with its own database file, so
+    # games, drills and stats never mix. The main profile is `db_path` itself.
+    base = Path(db_path)
+    profiles_dir = base.parent / "profiles"
+    state = {"profile": "", "path": str(db_path)}
+
+    def profile_path(pid: str) -> str:
+        return str(base) if not pid else str(profiles_dir / f"p-{pid}.db")
+
     def conn():
-        return db.connect(db_path)
+        return db.connect(state["path"])
+
+    def kv_conn(key: str):
+        return db.connect(str(base)) if key.startswith("ui:") else conn()  # theme/sound follow you
 
     from .book import apply_to_reviews
     from .fetch import tidy_existing_names
@@ -175,14 +211,16 @@ def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) ->
     # browser and the Windows app (whose window storage doesn't persist) share them.
     @app.get("/api/kv")
     def kv_all():
-        return {r[0][3:]: r[1] for r in conn().execute(
-            "SELECT key, value FROM meta WHERE key LIKE 'kv:%'")}
+        rows = {r[0][3:]: r[1] for r in conn().execute("SELECT key, value FROM meta WHERE key LIKE 'kv:%'")}
+        rows.update({r[0][3:]: r[1] for r in kv_conn("ui:").execute(
+            "SELECT key, value FROM meta WHERE key LIKE 'kv:ui:%'")})
+        return rows
 
     @app.post("/api/kv")
     def kv_set(kv: KV):
         if not re.fullmatch(r"(reps|ui):[\w:.-]{1,80}", kv.key) or len(kv.value) > 2000:
             raise HTTPException(400, "bad key or value")
-        c = conn()
+        c = kv_conn(kv.key)
         db.set_meta(c, "kv:" + kv.key, kv.value)
         c.commit()
         return {"ok": True}
@@ -235,7 +273,7 @@ def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) ->
         from .analyse import analyse_games, find_stockfish, review_all
         from .fetch import fetch_chesscom, import_pgn
         log = job["log"].append
-        c = db.connect(db_path)  # sqlite connections can't cross threads
+        c = db.connect(state["path"])  # sqlite connections can't cross threads
         cap = _max_games(c) or None
         try:
             if j.action == "sync":
@@ -276,6 +314,11 @@ def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) ->
             raise HTTPException(400, "the number of games can't be negative")
         j.username = j.username.strip()
         c = conn()
+        saved = db.get_meta(c, "username")
+        if (j.action != "analyse" and saved and saved.lower() != j.username.lower()
+                and c.execute("SELECT 1 FROM games LIMIT 1").fetchone()):
+            raise HTTPException(409, f"This profile is for {saved}. To look at {j.username}, "
+                                     "add them as a user (Users panel on Home) so the games stay separate.")
         if j.username:
             db.set_meta(c, "username", j.username)
         if j.max_games is not None:
@@ -318,6 +361,85 @@ def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) ->
             raise HTTPException(404, "no update downloaded")
         app.state.update_now()
         return {"ok": True}
+
+    @app.get("/api/profiles")
+    def profiles_list():
+        ids = [""] + sorted(p.stem[2:] for p in profiles_dir.glob("p-*.db"))
+        out = []
+        for pid in ids:
+            c = db.connect(profile_path(pid))
+            try:
+                out.append({"id": pid, "games": c.execute("SELECT COUNT(*) FROM games").fetchone()[0],
+                            "name": db.get_meta(c, "username") or ("Me" if not pid else pid)})
+            finally:
+                c.close()
+        return {"active": state["profile"], "profiles": out}
+
+    def switch_to(pid: str):
+        from .book import apply_to_reviews
+        from .fetch import tidy_existing_names
+        state.update(profile=pid, path=profile_path(pid))
+        tree_index.clear()
+        job["log"] = []
+        c = conn()
+        apply_to_reviews(c)
+        tidy_existing_names(c)
+        c.close()
+
+    def idle():
+        if job["running"]:
+            raise HTTPException(409, "wait for the running download/analysis to finish first")
+
+    @app.post("/api/profiles")
+    def profile_add(p: ProfileName):
+        """Add someone to look at (a friend, another account) and switch to them."""
+        idle()
+        pid = p.name.lower()
+        main = db.connect(str(base))
+        mine = (db.get_meta(main, "username") or "").lower()
+        main.close()
+        if pid == mine:
+            switch_to("")
+            return {"active": ""}
+        path = Path(profile_path(pid))
+        if not path.exists():
+            profiles_dir.mkdir(parents=True, exist_ok=True)
+            c = db.connect(str(path))
+            db.set_meta(c, "username", p.name)
+            c.commit()
+            c.close()
+        switch_to(pid)
+        return {"active": pid}
+
+    @app.post("/api/profiles/switch")
+    def profile_switch(p: ProfileId):
+        idle()
+        if p.id and not Path(profile_path(p.id)).exists():
+            raise HTTPException(404, "no such user")
+        switch_to(p.id)
+        return {"active": p.id}
+
+    @app.delete("/api/profiles/{pid}")
+    def profile_remove(pid: str):
+        """Delete one added user and all their games. Your own (main) profile can't be removed."""
+        try:
+            pid = ProfileId(id=pid).id  # validates the name: it becomes part of a file name
+        except ValueError:
+            raise HTTPException(400, "bad user name")
+        idle()
+        path = Path(profile_path(pid))
+        if not pid or not path.exists():
+            raise HTTPException(404, "no such user")
+        if state["profile"] == pid:
+            switch_to("")
+        import gc
+        gc.collect()  # let go of any sqlite connection still open on the file
+        try:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                Path(str(path) + suffix).unlink(missing_ok=True)
+        except OSError as e:
+            raise HTTPException(500, f"couldn't delete the file: {e}")
+        return {"active": state["profile"]}
 
     @app.get("/review")
     def review_page():

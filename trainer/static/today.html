@@ -27,6 +27,16 @@
 <nav><a href="/today" class="here">Home</a><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree">Opening tree</a></nav>
 <main class="wide"><div class="cards" id="cards"><p class="muted">Loading…</p></div>
 <div class="cards" style="margin-top:16px">
+    <div class="panel" id="usersbox">
+      <h2>Users</h2>
+      <p class="muted" style="margin:10px 0 6px">Each user keeps their own games, drills and stats. Add a friend to study their games without mixing them with yours.</p>
+      <div id="userlist"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="newuser" placeholder="Chess.com username to add">
+        <button id="adduser">Add user</button>
+      </div>
+      <p class="muted" id="usermsg" style="margin:8px 0 0"></p>
+    </div>
     <div class="panel" id="gamesbox">
       <h2>Your games <span class="muted" id="s-games"></span></h2>
       <p class="muted" style="margin:10px 0 6px">New games are fetched automatically when the trainer starts.</p>
@@ -111,6 +121,34 @@ $('pgnfile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (f) job({ action: 'import', pgn: await f.text() });
 };
+const postJson = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+let armed = null;  // the user whose remove button was clicked once
+async function loadUsers() {
+  const d = await fetch('/api/profiles').then(r => r.json());
+  $('userlist').innerHTML = d.profiles.map(p => `<div class="q"><span>👤 <b>${esc(p.name)}</b>${p.id === d.active ? ' <span class="muted">(viewing)</span>' : ''}
+    <span class="muted">· ${plural(p.games, 'game')}${p.id ? '' : ' · you'}</span></span><span>
+    ${p.id === d.active ? '' : `<button data-switch="${esc(p.id)}">View</button>`}
+    ${p.id ? `<button data-remove="${esc(p.id)}">${armed === p.id ? 'Click again to delete' : 'Remove'}</button>` : ''}</span></div>`).join('');
+}
+$('userlist').addEventListener('click', async e => {
+  const sw = e.target.closest('[data-switch]'), rm = e.target.closest('[data-remove]');
+  if (!sw && !rm) return;
+  let res;
+  if (sw) res = await postJson('/api/profiles/switch', { id: sw.dataset.switch });
+  else if (armed !== rm.dataset.remove) { armed = rm.dataset.remove; loadUsers(); return; }
+  else res = await fetch('/api/profiles/' + encodeURIComponent(armed), { method: 'DELETE' });
+  armed = null;
+  if (res.ok) location.reload();
+  else $('usermsg').textContent = (await res.json().catch(() => ({}))).detail || 'That did not work.';
+});
+$('adduser').onclick = async () => {
+  const res = await postJson('/api/profiles', { name: $('newuser').value });
+  if (res.ok) { location.reload(); return; }
+  const d = await res.json().catch(() => ({}));
+  $('usermsg').textContent = typeof d.detail === 'string' ? d.detail : 'Usernames use only letters, numbers, _ and -';
+};
+$('newuser').addEventListener('keydown', e => { if (e.key === 'Enter') $('adduser').click(); });
+loadUsers();
 load();
 pollJob();
 </script>

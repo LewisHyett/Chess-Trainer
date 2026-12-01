@@ -42,6 +42,25 @@ window.sfx = kind => {
   pill.id = 'jobpill';
   nav.appendChild(pill);
 
+  // whose games these are: each user has their own separate data (add/remove on the Home page)
+  const usersel = document.createElement('select');
+  usersel.id = 'usersel'; usersel.hidden = true; usersel.title = 'Whose games you are looking at';
+  nav.insertBefore(usersel, pill);
+  fetch('/api/profiles').then(r => r.ok ? r.json() : null).then(d => {
+    if (!d) return;
+    usersel.innerHTML = d.profiles.map(p => `<option value="${p.id}">👤 ${p.name.replace(/[<>&"]/g, '')}</option>`).join('') +
+      '<option value="+">＋ Add or remove users…</option>';
+    usersel.value = d.active;
+    usersel.hidden = false;
+  }).catch(() => {});
+  usersel.onchange = async () => {
+    if (usersel.value === '+') { location.href = '/today#users'; return; }
+    const res = await fetch('/api/profiles/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: usersel.value }) });
+    if (res.ok) location.href = '/today';
+    else { alert((await res.json().catch(() => ({}))).detail || 'Could not switch user'); location.reload(); }
+  };
+
   // theme (auto follows Windows), sound, shortcuts
   const tools = document.createElement('span');
   tools.id = 'navtools';

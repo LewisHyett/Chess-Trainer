@@ -190,6 +190,19 @@ def main():
     assert client.get("/api/job", headers={"Origin": "http://localhost"}).status_code == 200
     assert client.post("/api/job", json={"action": "sync", "username": "../x?y="}).status_code == 422
     assert client.get("/").status_code == 200
+    # users: a friend gets their own empty profile; your own data is untouched; removing deletes only theirs
+    db.set_meta(conn, "username", USER)
+    conn.commit()
+    assert client.post("/api/profiles", json={"name": "Friend_1"}).json()["active"] == "friend_1"
+    assert client.get("/api/games").json() == [], "a new user starts empty"
+    assert [p["id"] for p in client.get("/api/profiles").json()["profiles"]] == ["", "friend_1"]
+    assert client.post("/api/profiles", json={"name": "../x"}).status_code == 422
+    assert client.post("/api/profiles", json={"name": USER.upper()}).json()["active"] == "", "your own name = your profile"
+    assert len(client.get("/api/games").json()) == len(GAMES)
+    assert client.post("/api/job", json={"action": "sync", "username": "Someone"}).status_code == 409, "no mixing in a profile"
+    assert client.delete("/api/profiles/friend_1").status_code == 200
+    assert [p["id"] for p in client.get("/api/profiles").json()["profiles"]] == [""]
+    assert client.delete("/api/profiles/friend_1").status_code == 404
     card = client.get("/api/next").json()["card"]
     print("first drill:", card["opening"], "|", card["line"], "| you played", card["played_san"])
     best = conn.execute("SELECT best_uci FROM cards WHERE id=?", (card["id"],)).fetchone()[0]

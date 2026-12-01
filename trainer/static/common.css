@@ -50,6 +50,9 @@ button.primary:hover:not(:disabled) { background:#1f6cc4; }
 /* --- top-menu tools, shortcuts panel, Stockfish warning --- */
 #navtools { display:flex; gap:4px; }
 #jobpill + #navtools { margin-left:8px; }
+#usersel { margin-left:auto; padding:3px 8px; font-size:14px; max-width:180px; }
+#usersel[hidden] { display:none; }
+#usersel:not([hidden]) + #jobpill { margin-left:8px; }
 #navtools button { padding:3px 9px; font-size:14px; border-color:transparent; }
 #keys { position:fixed; inset:0; background:#0006; display:grid; place-items:center; z-index:20; }
 #keys[hidden] { display:none; }
