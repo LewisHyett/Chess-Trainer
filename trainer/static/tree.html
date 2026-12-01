@@ -172,7 +172,8 @@ function renderGames(r) {
   $('games').innerHTML = `<h3>Your games from here${r.games > r.game_list.length ? ` <span class="muted">(newest ${r.game_list.length} of ${r.games})</span>` : ''}</h3><div id="glist">` +
     r.game_list.map(g => {
       const e = g.error, at = e ? e.ply : g.ply;
-      return `<a href="/review?game=${encodeURIComponent(g.id)}&ply=${at}" title="Open this game in the review${e ? ' at your first mistake' : ''}">` +
+      const here = '&back=' + encodeURIComponent(location.pathname + location.search);
+      return `<a href="/review?game=${encodeURIComponent(g.id)}&ply=${at}${here}" title="Open this game in the review${e ? ' at your first mistake' : ''}">` +
         `<span class="r ${g.result}">${g.result[0].toUpperCase()}</span>` +
         `<span class="who">vs ${esc(g.opponent)}${g.opp_elo ? ` (${g.opp_elo})` : ''} <span class="muted">· ${when(g.played_at)}${g.time_class ? ' · ' + esc(g.time_class) : ''}</span></span>` +
         `<span class="${e ? 'poor' : 'muted'}">${e ? `${moveNo(e.ply)}${esc(e.san)}${e.verdict === 'blunder' ? '??' : '?'}${e.best_san ? ` (best ${esc(e.best_san)})` : ''}` : g.reviewed ? 'no mistakes' : 'not checked'}</span></a>`;
@@ -200,7 +201,7 @@ async function show() {
   document.querySelectorAll('.sides [data-side]').forEach(b => b.classList.toggle('on', b.dataset.side === side));
   board.orientation(side);
   $('back').disabled = !line.length;
-  $('analyse').href = `/review?free=1&color=${side}&moves=${encodeURIComponent(line.join(' '))}`;
+  $('analyse').href = `/review?free=1&color=${side}&moves=${encodeURIComponent(line.join(' '))}&back=${encodeURIComponent(location.pathname + location.search)}`;
   $('path').innerHTML = `<a data-n="0"${line.length ? '' : ' class="cur"'}>Start</a> ` + line.map((s, i) =>
     (i % 2 ? '' : `<span class="muted">${num(i)}</span>`) + `<a data-n="${i + 1}"${i === line.length - 1 ? ' class="cur"' : ''}>${esc(s)}</a>`).join(' ');
   const want = side + line.join(' ');

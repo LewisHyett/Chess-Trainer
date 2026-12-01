@@ -85,6 +85,7 @@
     <p class="muted" id="gamenote" style="text-align:center;margin:0">The board shows the position <b>before</b> each move: <span style="color:#d23c3c">red arrow</span> = the move played, <span style="color:#2e9b3a">green</span> = the best move.</p>
   </div>
   <div class="panel">
+    <a class="muted" id="backlink" hidden style="font-size:14px;margin-bottom:8px"></a>
     <div id="ctx" hidden>
       <div class="top"><b id="ctxtitle"></b><span class="muted" id="ctxpos"></span>
         <button id="ctxprev" title="Previous in this list">‹ Prev</button><button id="ctxnext" title="Next in this list">Next ›</button></div>
@@ -216,7 +217,8 @@ function pick(id) {
   $('chosen').innerHTML = gameRow(g) + '<button id="change" style="margin-top:8px">← Choose another game</button>';
   $('change').onclick = () => { $('picker').hidden = false; $('chosen').hidden = true; $('search').focus(); };
   history.replaceState(null, '', '/review?game=' + encodeURIComponent(id) +
-    (ctx ? '&from=' + encodeURIComponent(JSON.stringify(ctx.o)) : ''));
+    (ctx ? '&from=' + encodeURIComponent(JSON.stringify(ctx.o)) : '') +
+    (backTo ? '&back=' + encodeURIComponent(backTo) : ''));
   return review(id);
 }
 
@@ -519,6 +521,17 @@ document.addEventListener('keydown', e => {
   if (e.key === 'm' && moves.length) $('jump').click();
 });
 const ply = new URLSearchParams(location.search).get('ply');  // read before pick() rewrites the URL
+// ---------- "← Back to ..." for pages that link here (Opening tree, Home, Opening reps) ----------
+const backTo = (() => {
+  const b = new URLSearchParams(location.search).get('back');  // same-site paths only
+  return b && /^\/(?![\/\\])/.test(b) ? b : null;
+})();
+if (backTo) {
+  const names = { '/tree': 'Opening tree', '/today': 'Home', '/reps': 'Opening reps', '/weak': 'Weak areas', '/': 'Drills' };
+  $('backlink').textContent = '← Back to ' + (names[backTo.split('?')[0]] || 'where you were');
+  $('backlink').href = backTo;
+  $('backlink').hidden = false;
+}
 // ---------- the Weak-areas list you came from (games or moves), kept beside the review ----------
 let ctx = null;  // {o: drill-down params, items: [{game_id, ply, label, result}], i}
 async function loadCtx(o) {

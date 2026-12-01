@@ -83,7 +83,7 @@ async function load() {
       <a class="btn" href="/?opening=${encodeURIComponent(w.opening)}">Drill it →</a><a class="btn" href="/tree?color=${w.color}">Opening tree →</a></div>` : ''}
     ${g ? `<div class="panel"><h2>Latest game</h2><p class="muted"><span class="res ${g.result}">${g.result[0].toUpperCase() + g.result.slice(1)}</span>
       vs ${esc(g.opponent)} as ${g.user_color}${g.played_at ? ` · ${new Date(g.played_at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}<br>${esc(g.opening || '')}</p>
-      <a class="btn" href="/review?game=${encodeURIComponent(g.id)}">${g.reviewed ? 'See the review' : 'Review it'} →</a></div>` : ''}`;
+      <a class="btn" href="/review?game=${encodeURIComponent(g.id)}&back=%2Ftoday">${g.reviewed ? 'See the review' : 'Review it'} →</a></div>` : ''}`;
 }
 let wasJob = false;
 async function job(body) {

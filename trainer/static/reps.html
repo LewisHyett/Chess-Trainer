@@ -487,7 +487,7 @@ function finish(keepArrows = false) {
   let html = prev + `<div class="card ${slips ? 'bad' : 'done'}"><small>Rep finished</small><b class="mv">${head}</b><p>${body}</p>
     <button class="primary" id="again">${again} ▶</button>${run.to != null ? ' <button id="toline">Back to the whole line</button>' : ''}</div>`;
   if (run.to == null && endPly === op.moves.length - 1) {  // reached the end of the line: what next
-    const pf = `/review?play=1&color=${side}&fen=${encodeURIComponent(game.fen())}`;
+    const pf = `/review?play=1&color=${side}&fen=${encodeURIComponent(game.fen())}&back=${encodeURIComponent(location.pathname + location.search)}`;
     html += `<div class="card you"><small>After the line</small>` +
       (op.plan ? `<p>${side !== op.side ? `<b>Plan for ${op.side === 'white' ? 'White' : 'Black'}:</b> ` : ''}${esc(op.plan)}</p>` : '') +
       `<a class="btn" href="${pf}" style="margin-left:0">♟ Play on vs Stockfish from here</a></div>`;
