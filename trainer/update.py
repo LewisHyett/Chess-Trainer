@@ -5,6 +5,7 @@ one-file app can't be renamed or replaced, so when the app closes a small script
 the new file in. The next start runs the new version, and shortcuts keep working.
 """
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -59,5 +60,9 @@ def swap_on_exit(new: Path, exe: Path, restart: bool = False) -> None:
     bat.write_text("@echo off\r\nfor /l %%i in (1,1,300) do (\r\n"
                    f'  move /y "{new}" "{exe}" >nul 2>&1 && {then}\r\n'
                    "  ping -n 2 127.0.0.1 >nul\r\n)\r\n")
-    subprocess.Popen(["cmd", "/c", str(bat)], close_fds=True,
+    # The restarted exe must not inherit this app's PyInstaller state, or it reuses the
+    # temp folder (_MEI...) that is deleted as we exit: "Failed to load Python DLL".
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEIPASS2"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen(["cmd", "/c", str(bat)], close_fds=True, env=env,
                      creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
