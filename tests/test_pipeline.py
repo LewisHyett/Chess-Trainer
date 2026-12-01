@@ -132,7 +132,7 @@ def check_update():
     exe = Path(tempfile.mkdtemp()) / "Chess Trainer.exe"
     exe.write_bytes(b"old app")
     body = b"new app"
-    asset = {"name": update.ASSET, "size": len(body), "browser_download_url": "https://x/app.exe",
+    asset = {"name": update.ASSET, "size": len(body), "browser_download_url": update.DOWNLOAD_PREFIX + "v1.0.9/app.exe",
              "digest": "sha256:" + hashlib.sha256(body).hexdigest()}
     rel = {"tag_name": "v1.0.9", "assets": [asset]}
     fetch.SESSION.get = lambda url, **kw: FakeResp(rel) if url == update.LATEST else type("R", (), {"content": body})()
@@ -141,6 +141,11 @@ def check_update():
     assert update.download(exe, current="v1.0.9") == ("", None), "already newest"
     asset["digest"] = "sha256:00"
     assert update.download(exe, current="v1.0.3") == ("", None), "corrupt download is ignored"
+    del asset["digest"]
+    assert update.download(exe, current="v1.0.3") == ("", None), "unverifiable download is ignored"
+    asset["digest"] = "sha256:" + hashlib.sha256(body).hexdigest()
+    asset["browser_download_url"] = "https://evil.example/app.exe"
+    assert update.download(exe, current="v1.0.3") == ("", None), "foreign download URL is ignored"
     update.swap_on_exit(new, exe)
     for _ in range(50):
         if exe.read_bytes() == body:
@@ -179,7 +184,11 @@ def main():
     assert "Nxf7" in cards and cards["Nxf7"]["occurrences"] == 3, cards.keys()
     assert "f6" in cards and cards["f6"]["color"] == "black"
 
-    client = TestClient(create_app(path))
+    client = TestClient(create_app(path), base_url="http://localhost")
+    assert client.get("/api/job", headers={"Host": "evil.example"}).status_code == 400, "rebinding host refused"
+    assert client.get("/api/job", headers={"Origin": "https://evil.example"}).status_code == 403, "cross-site refused"
+    assert client.get("/api/job", headers={"Origin": "http://localhost"}).status_code == 200
+    assert client.post("/api/job", json={"action": "sync", "username": "../x?y="}).status_code == 422
     assert client.get("/").status_code == 200
     card = client.get("/api/next").json()["card"]
     print("first drill:", card["opening"], "|", card["line"], "| you played", card["played_san"])

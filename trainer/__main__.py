@@ -118,7 +118,11 @@ def main(argv=None):
         print(f"Trainer running at {url}  (close this window to stop)")
         if not a.no_browser:
             threading.Timer(1.5, webbrowser.open, (url + "/today",)).start()
-        uvicorn.run(create_app(a.db, autosync=True), host=a.host, port=a.port, log_level="warning")
+        loopback = a.host in ("127.0.0.1", "localhost")
+        if not loopback:
+            print(f"WARNING: --host {a.host} exposes this unauthenticated app to your network.")
+        uvicorn.run(create_app(a.db, autosync=True, extra_hosts=() if loopback else ("*",)),
+                    host=a.host, port=a.port, log_level="warning")
 
 
 if __name__ == "__main__":

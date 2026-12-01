@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import time
-
+from urllib.parse import quote
 import chess.pgn
 import requests
 
@@ -61,7 +61,7 @@ def fetch_lichess(conn, username: str, token: str | None = None,
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    url = f"https://lichess.org/api/games/user/{username}"
+    url = f"https://lichess.org/api/games/user/{quote(username, safe='')}"
     added, newest = 0, int(since or 0)
     with SESSION.get(url, params=params, headers=headers, stream=True,
                      timeout=60) as resp:
@@ -149,13 +149,15 @@ def fetch_chesscom(conn, username: str, max_months: int | None = None,
     from .db import get_meta, set_meta
 
     user = username.lower()
+    safe = quote(user, safe="")
     meta_key = f"chesscom_last_archive:{user}"
     last_archive = get_meta(conn, meta_key)
 
-    resp = SESSION.get(f"https://api.chess.com/pub/player/{user}/games/archives",
+    resp = SESSION.get(f"https://api.chess.com/pub/player/{safe}/games/archives",
                        timeout=30)
     resp.raise_for_status()
-    archives = resp.json().get("archives", [])
+    archives = [a for a in resp.json().get("archives", [])
+                if a.startswith("https://api.chess.com/pub/player/")]
     if last_archive:
         # Re-fetch the last month seen (it may have grown) and anything newer.
         archives = [a for a in archives if a >= last_archive]

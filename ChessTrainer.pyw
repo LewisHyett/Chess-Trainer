@@ -76,8 +76,8 @@ def main():
     win.events.closing += remember_size
     webview.start()
     server.should_exit = True
-    if pending.get("new"):
-        update.swap_on_exit(pending["new"], exe, restart=pending.get("restart", False))
+    if pending.get("new") and pending.get("restart"):  # only installs after "Update now"
+        update.swap_on_exit(pending["new"], exe, restart=True)
 
 
 if __name__ == "__main__":

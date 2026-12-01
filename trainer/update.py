@@ -17,6 +17,7 @@ from .version import VERSION
 
 LATEST = "https://api.github.com/repos/LewisHyett/Chess-Trainer/releases/latest"
 ASSET = "ChessTrainer-Windows.exe"
+DOWNLOAD_PREFIX = "https://github.com/LewisHyett/Chess-Trainer/releases/download/"
 
 
 def _num(tag: str | None) -> tuple:
@@ -41,13 +42,16 @@ def download(exe: Path, current: str | None = VERSION) -> tuple[str, Path | None
         asset = next((a for a in rel.get("assets", []) if a["name"] == ASSET), None)
         if sys.platform != "win32" or asset is None:
             return f"{tag} is out: get it from the Releases page", None
+        if not asset["browser_download_url"].startswith(DOWNLOAD_PREFIX):
+            return "", None
         data = SESSION.get(asset["browser_download_url"], timeout=600).content
         sha = "sha256:" + hashlib.sha256(data).hexdigest()
-        if len(data) != asset["size"] or asset.get("digest", sha) != sha:
-            return "", None  # incomplete or corrupt: try again next start
+        # A missing digest fails closed: never install a file that can't be checked.
+        if len(data) != asset["size"] or asset.get("digest") != sha:
+            return "", None  # incomplete, corrupt or unverifiable: try again next start
         new = exe.with_name(exe.stem + ".new")
         new.write_bytes(data)
-        return f"{tag} downloaded: it starts next time you open the app", new
+        return f"{tag} downloaded: click Update now to install it", new
     except Exception:
         return "", None
 

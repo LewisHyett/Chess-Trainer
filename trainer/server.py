@@ -12,9 +12,10 @@ import chess
 import chess.pgn
 import chess.polyglot
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import db, srs
 
@@ -36,11 +37,23 @@ def _max_games(c) -> int:
     return int(db.get_meta(c, "max_games", DEFAULT_MAX_GAMES))
 
 
+USERNAME = re.compile(r"[A-Za-z0-9_-]{1,30}")
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+
+
 class Job(BaseModel):
     action: str          # "sync" | "import" | "analyse"
     username: str = ""
     pgn: str = ""        # file contents for "import"
     max_games: int | None = None  # use only your newest N games (0 = all); None = keep the saved setting
+
+    @field_validator("username")
+    @classmethod
+    def _username(cls, v: str) -> str:
+        v = v.strip()
+        if v and not USERNAME.fullmatch(v):
+            raise ValueError("usernames use only letters, numbers, _ and -")
+        return v
 
 
 class MoveRef(BaseModel):
@@ -69,9 +82,19 @@ def _stockfish():
         raise HTTPException(500, str(e))
 
 
-def create_app(db_path: str, autosync: bool = False) -> FastAPI:
+def create_app(db_path: str, autosync: bool = False, extra_hosts: tuple = ()) -> FastAPI:
     app = FastAPI(title="Chess opening trainer")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    # Only answer requests addressed to this machine (blocks DNS rebinding), and refuse
+    # browser requests that come from another site's page.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS + list(extra_hosts))
+
+    @app.middleware("http")
+    async def same_origin(request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+            return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+        return await call_next(request)
 
     @app.middleware("http")
     async def revalidate(request, call_next):
