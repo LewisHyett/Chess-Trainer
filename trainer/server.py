@@ -10,6 +10,7 @@ from pathlib import Path
 
 import chess
 import chess.pgn
+import chess.polyglot
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -304,7 +305,7 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
         rows = conn().execute(
             "SELECT id, user_color, result, opening, time_class, played_at, pgn, "
             "(SELECT COUNT(*) FROM mistakes m WHERE m.game_id = g.id) AS mistakes "
-            "FROM games g ORDER BY played_at DESC LIMIT 300").fetchall()
+            "FROM games g ORDER BY played_at DESC LIMIT 1000").fetchall()
         out = []
         for r in rows:
             h = chess.pgn.read_headers(io.StringIO(r["pgn"]))
@@ -469,16 +470,45 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
 
     # ---------- Opening reps: your games, opponent sidelines, your repertoire ----------
     sans_cache: dict[str, list[str]] = {}
+    hash_cache: dict[str, list[int]] = {}  # position hash after 0, 1, 2... moves
 
     def game_sans(gid: str, pgn: str) -> list[str]:
         if gid not in sans_cache:
             g = chess.pgn.read_game(io.StringIO(pgn))
             b, out = g.board(), []
+            hashes = [chess.polyglot.zobrist_hash(b)]
             for mv in g.mainline_moves():
                 out.append(b.san(mv))
                 b.push(mv)
-            sans_cache[gid] = out
+                hashes.append(chess.polyglot.zobrist_hash(b))
+            sans_cache[gid], hash_cache[gid] = out, hashes
         return sans_cache[gid]
+
+    tree_index: dict[str, tuple] = {}
+
+    def game_index(color: str) -> dict:
+        """Your games as `color`, and every position they passed through (by position, so
+        transpositions count as the same line). Rebuilt when games are added."""
+        c = conn()
+        stamp = tuple(c.execute("SELECT COUNT(*), MAX(rowid) FROM games WHERE user_color = ?", (color,)).fetchone())
+        if tree_index.get(color, (None,))[0] != stamp:
+            games, at = {}, {}
+            for r in c.execute("SELECT id, pgn, result, played_at, time_class FROM games "
+                               "WHERE user_color = ?", (color,)):
+                game_sans(r["id"], r["pgn"])
+                h = dict(re.findall(r'\[(\w+) "([^"]*)"\]', r["pgn"].split("\n\n", 1)[0]))
+                me, them = ("White", "Black") if color == "white" else ("Black", "White")
+                num = lambda k: int(h[k]) if h.get(k, "").isdigit() else None
+                games[r["id"]] = {"id": r["id"], "result": r["result"], "played_at": r["played_at"],
+                                  "time_class": r["time_class"], "opponent": h.get(them, "?"),
+                                  "my_elo": num(me + "Elo"), "opp_elo": num(them + "Elo")}
+                seen = set()
+                for ply, ph in enumerate(hash_cache[r["id"]]):
+                    if ph not in seen:  # a position repeated within one game counts once
+                        seen.add(ph)
+                        at.setdefault(ph, []).append((r["id"], ply))
+            tree_index[color] = (stamp, {"games": games, "at": at})
+        return tree_index[color][1]
 
     @app.get("/api/reps/info")
     def reps_info(side: str, moves: str):
@@ -528,7 +558,8 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
 
     @app.get("/api/tree")
     def tree(color: str, moves: str = ""):
-        """Your games as `color` that reach this line, and the moves played next with your results."""
+        """Your games as `color` that reach this position (however they got there), the moves
+        played next with your results and engine-checked mistakes, and the games themselves."""
         from .book import positions
         line = moves.split()
         b = chess.Board()
@@ -537,27 +568,74 @@ def create_app(db_path: str, autosync: bool = False) -> FastAPI:
                 b.push_san(s)
         except ValueError:
             raise HTTPException(400, "illegal moves")
-        here = {"games": 0, "win": 0, "draw": 0, "loss": 0}
+        c, idx = conn(), game_index(color)
+        hits = idx["at"].get(chess.polyglot.zobrist_hash(b), [])
+        yours = (b.turn == chess.WHITE) == (color == "white")  # whose move comes next
+        bad = ("mistake", "blunder")
+        evals: dict[str, dict[int, dict]] = {}  # your engine-checked moves, per game
+        for i in range(0, len(hits), 500):
+            part = [g for g, _ in hits[i:i + 500]]
+            for r in c.execute("SELECT game_id, ply, san, best_san, loss, verdict, theme FROM move_evals "
+                               f"WHERE mine = 1 AND game_id IN ({','.join('?' * len(part))})", part):
+                evals.setdefault(r["game_id"], {})[r["ply"]] = dict(r)
+        zero = lambda: {"games": 0, "win": 0, "draw": 0, "loss": 0}
+        here, vs = zero(), {"higher": zero(), "lower": zero()}
         kids: dict[str, dict] = {}
-        for r in conn().execute("SELECT id, pgn, result FROM games WHERE user_color = ?", (color,)):
-            sans = game_sans(r["id"], r["pgn"])
-            if sans[:len(line)] != line:
-                continue
+        listed, errors, flawed = [], {}, []
+        for gid, ply in hits:
+            g, sans, ev = idx["games"][gid], sans_cache[gid], evals.get(gid)
+            res = g["result"]
             here["games"] += 1
-            here[r["result"]] += 1
-            if len(sans) > len(line):
-                k = kids.setdefault(sans[len(line)], {"san": sans[len(line)], "games": 0,
-                                                      "win": 0, "draw": 0, "loss": 0})
+            here[res] += 1
+            if g["my_elo"] and g["opp_elo"]:
+                grp = vs["higher" if g["opp_elo"] > g["my_elo"] else "lower"]
+                grp["games"] += 1
+                grp[res] += 1
+            if ply < len(sans):
+                k = kids.setdefault(sans[ply], {"san": sans[ply], **zero(), "evaluated": 0, "cp": 0, "bad": 0})
                 k["games"] += 1
-                k[r["result"]] += 1
+                k[res] += 1
+                if yours and ev and ply in ev:
+                    k["evaluated"] += 1
+                    k["cp"] += ev[ply]["loss"]
+                    k["bad"] += ev[ply]["verdict"] in bad
+            # the first mistake you made from here on in this game
+            err = next((ev[p] for p in sorted(ev) if p >= ply and ev[p]["verdict"] in bad), None) if ev else None
+            if err:
+                flawed.append(err["ply"] // 2 + 1)
+                e = errors.setdefault((err["ply"], err["san"], err["best_san"]),
+                                      {"ply": err["ply"], "san": err["san"], "best_san": err["best_san"],
+                                       "theme": err["theme"], "count": 0, "total_loss": 0})
+                e["count"] += 1
+                e["total_loss"] += err["loss"]
+            listed.append({k: g[k] for k in ("id", "result", "played_at", "time_class", "opponent", "opp_elo")}
+                          | {"ply": ply, "reviewed": bool(ev),
+                             "error": {k: err[k] for k in ("ply", "san", "best_san", "verdict", "loss")}
+                             if err else None})
         book = positions()
         for k in kids.values():
-            b.push_san(k["san"])
+            mv = b.parse_san(k["san"])
+            k["uci"] = mv.uci()
+            b.push(mv)
             k["opening"] = book.get(b.epd()) or None
             b.pop()
-        return {"fen": b.fen(), "opening": book.get(b.epd()) or None, **here,
-                "yours": (len(line) % 2 == 0) == (color == "white"),  # whose move comes next
-                "kids": sorted(kids.values(), key=lambda k: -k["games"])}
+            k["cp_loss"] = round(k.pop("cp") / k["evaluated"]) if k["evaluated"] else None
+        themes: dict[str, int] = {}
+        for e in errors.values():
+            if e["theme"]:
+                themes[e["theme"]] = themes.get(e["theme"], 0) + e["count"]
+        repeats = sorted(errors.values(), key=lambda e: (-e["count"], -e["total_loss"]))[:3]
+        flawed.sort()
+        listed.sort(key=lambda g: -(g["played_at"] or 0))
+        return {"fen": b.fen(), "opening": book.get(b.epd()) or None, **here, "yours": yours,
+                "kids": sorted(kids.values(), key=lambda k: -k["games"]),
+                "vs_higher": vs["higher"], "vs_lower": vs["lower"],
+                "trouble": {"reviewed": sum(1 for g, _ in hits if g in evals), "flawed": len(flawed),
+                            "median_move": flawed[len(flawed) // 2] if flawed else None,
+                            "themes": sorted(themes.items(), key=lambda t: -t[1])[:3],
+                            "repeats": [{k: v for k, v in e.items() if k != "total_loss"}
+                                        | {"avg_loss": round(e["total_loss"] / e["count"])} for e in repeats]},
+                "game_list": listed[:40]}
 
     book_cache: dict[str, list[tuple[int, str]]] = {}
 

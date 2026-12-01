@@ -31,35 +31,63 @@
   #found { margin:0 0 10px; max-height:300px; overflow:auto; }
   #found button { display:flex; width:100%; gap:10px; text-align:left; border:0; border-bottom:1px solid #8882; border-radius:0; }
   #found button span:first-child { flex:1; }
+  th[data-sort] { cursor:pointer; user-select:none; white-space:nowrap; }
+  th[data-sort]:hover { color:var(--fg); }
+  .boardwrap { position:relative; }
+  #engine { margin:8px 0 0; font-size:14px; }
+  #engine b { font-family:ui-monospace, monospace; }
+  .note { background:rgba(127,127,127,.1); border-radius:8px; padding:8px 12px; margin:8px 0; font-size:14px; }
+  h3 { font-size:15px; margin:18px 0 4px; }
+  #glist a { display:flex; gap:10px; align-items:baseline; padding:5px 6px; border-bottom:1px solid #8882;
+             color:inherit; text-decoration:none; font-size:14px; }
+  #glist a:hover { background:rgba(127,127,127,.12); }
+  #glist .r { width:18px; text-align:center; font-weight:700; border-radius:4px; color:#fff; flex:none; }
+  #glist .r.win { background:#2e7d32; } #glist .r.draw { background:#888; } #glist .r.loss { background:#c62828; }
+  #glist .who { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 </style>
 </head>
 <body>
 <nav><a href="/today">Home</a><a href="/">Drills</a><a href="/reps">Opening reps</a><a href="/review">Review a game</a><a href="/weak">Weak areas</a><a href="/tree" class="here">Opening tree</a></nav>
 <main>
-  <div><div id="board"></div></div>
+  <div class="boardwrap"><div id="board"></div>
+    <svg id="arrows" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+      <defs>
+        <marker id="head-best" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#2e9b3a"/></marker>
+        <marker id="head-played" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#d23c3c"/></marker>
+        <marker id="head-alt" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#257de0"/></marker>
+      </defs>
+      <g id="arrow-lines"></g>
+    </svg>
+  </div>
   <div class="panel">
     <div class="sides"><button data-side="white">You play White</button><button data-side="black">You play Black</button>
       <button id="back" title="Back one move (←)" style="margin-left:auto">◀ Back</button>
+      <button id="eng" title="Ask Stockfish for the best moves in each position you open">⚙ Engine</button>
       <a class="btn" id="analyse" title="Explore this position with Stockfish" style="margin:0;align-self:center">🔍 Open in analysis</a></div>
     <input id="find" placeholder="Find an opening you've played, e.g. Caro-Kann" autocomplete="off">
     <div id="found"></div>
     <p id="path"></p>
     <h2 id="title"></h2>
     <p class="muted" id="summary"></p>
+    <div id="trouble"></div>
+    <div id="engine"></div>
     <div id="next"></div>
+    <div id="games"></div>
   </div>
 </main>
 <script src="/static/vendor/jquery.min.js"></script>
 <script src="/static/vendor/chessboard.min.js"></script>
 <script src="/static/common.js"></script>
+<script src="/static/arrows.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const q = new URLSearchParams(location.search);
 let side = q.get('color') === 'black' ? 'black' : 'white';
 let line = (q.get('moves') || '').split(' ').filter(Boolean);
+let arrows = [];
 const board = Chessboard('board', { pieceTheme: '/static/vendor/pieces/{piece}.png', position: 'start' });
-window.addEventListener('resize', () => board.resize());
+window.addEventListener('resize', () => { board.resize(); drawArrows(); });
 
 const pct = x => Math.round(100 * x) + '%';
 const score = n => n.games ? (n.win + 0.5 * n.draw) / n.games : 0;
@@ -67,6 +95,105 @@ const num = i => i % 2 ? `${(i + 1) / 2}…` : `${i / 2 + 1}.`;
 const wdl = n => `<span class="wdl" title="${n.win} won, ${n.draw} drawn, ${n.loss} lost">` +
   [['w', n.win], ['d', n.draw], ['l', n.loss]].map(([c, v]) => `<i class="${c}" style="width:${100 * v / n.games}%"></i>`).join('') + '</span>';
 const scored = n => { const s = score(n); return `<span class="${n.games >= 3 ? (s < 0.4 ? 'poor' : s >= 0.6 ? 'good' : '') : ''}">${pct(s)}</span>`; };
+
+let cur = null;                       // the last answer from /api/tree
+let sort = { key: 'games', dir: -1 };  // table order: click a heading to change
+let engineOn = false;
+const engineLines = {};               // fen -> engine lines (White's view), so each position is asked once
+const sortValue = { san: k => k.san, games: k => k.games, score: score, cp_loss: k => k.cp_loss };
+const when = t => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' }) : '';
+const moveNo = ply => `${Math.floor(ply / 2) + 1}${ply % 2 ? '…' : '.'}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function lossCell(k) {
+  if (k.cp_loss === null || k.cp_loss === undefined) return '<span class="muted">–</span>';
+  const cls = k.cp_loss >= 50 ? 'poor' : k.cp_loss <= 15 ? 'good' : '';
+  return `<span class="${cls}" title="Average centipawns lost by this move over ${plural(k.evaluated, 'engine-checked game')}; ${k.bad} mistake${k.bad === 1 ? '' : 's'}">` +
+    `${k.cp_loss} cp</span>${k.bad ? ` <span class="muted">(${k.bad}✗)</span>` : ''}`;
+}
+function engineCell(k, lines) {
+  if (!lines) return '<span class="muted">–</span>';
+  const i = lines.findIndex(l => l.san === k.san);
+  if (i < 0) return cur.yours ? '<span class="poor" title="Not among the engine\'s top 5 moves">?!</span>' : '<span class="muted">–</span>';
+  const sign = cur.fen.split(' ')[1] === 'w' ? 1 : -1, lost = sign * (lines[0].cp - lines[i].cp);
+  const flag = cur.yours && lost >= 50 ? ` <span class="poor" title="${lost} cp worse than the engine's best">?!</span>` : '';
+  return `${i === 0 ? '★ ' : ''}${evalText(lines[i].cp)}${flag}`;
+}
+
+function renderNext() {
+  const r = cur, lines = engineOn ? engineLines[r.fen] : null;
+  if (!r.kids.length) { $('next').innerHTML = '<p class="muted">The games end here.</p>'; return; }
+  const get = sortValue[sort.key], kids = [...r.kids].sort((a, b) => {
+    const x = get(a), y = get(b);
+    if (x === null || x === undefined) return 1;   // unknown values always last
+    if (y === null || y === undefined) return -1;
+    return (x > y ? 1 : x < y ? -1 : b.games - a.games) * sort.dir;
+  });
+  const th = (key, label, cls = '') => `<th data-sort="${key}" class="${cls}" title="Sort by ${label.toLowerCase()}">${label}${sort.key === key ? (sort.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+  const who = r.yours ? 'Your moves here' : "Your opponents' replies";
+  $('next').innerHTML =
+    `<table><thead><tr>${th('san', who)}${th('games', 'Games', 'num')}<th></th>${th('score', 'Your score', 'num')}` +
+    `${r.yours ? th('cp_loss', 'Avg loss', 'num') : ''}${lines ? '<th class="num">Engine</th>' : ''}<th>Opening</th></tr></thead><tbody>` +
+    kids.map(k => `<tr tabindex="0" data-san="${esc(k.san)}"><td class="san">${num(line.length)}${esc(k.san)}</td>
+      <td class="num">${k.games} <span class="muted">(${pct(k.games / r.games)})</span></td><td>${wdl(k)}</td>
+      <td class="num">${scored(k)}</td>${r.yours ? `<td class="num">${lossCell(k)}</td>` : ''}
+      ${lines ? `<td class="num">${engineCell(k, lines)}</td>` : ''}<td class="name">${esc(k.opening || '')}</td></tr>`).join('') + '</tbody></table>' +
+    '<p class="muted" style="font-size:13px">Click a move to follow it, or a heading to sort. Score = your points per game (a draw is half): red under 40%, green 60% or more, from 3 games. ' +
+    '"Avg loss" is how much the engine thinks your move gave away, from games that have been engine-checked (✗ = mistakes or blunders).</p>';
+  drawTreeArrows();
+}
+
+function drawTreeArrows() {
+  const lines = engineOn ? engineLines[cur.fen] : null;
+  arrows = cur.kids.slice(0, 3).map(k => ({ from: k.uci.slice(0, 2), to: k.uci.slice(2, 4), kind: 'alt' }));
+  if (lines?.[0]) arrows.push({ from: lines[0].uci.slice(0, 2), to: lines[0].uci.slice(2, 4), kind: 'best' });
+  drawArrows();
+}
+
+function renderTrouble(r) {
+  const t = r.trouble, parts = [];
+  if (r.vs_higher.games && r.vs_lower.games)
+    parts.push(`Against higher-rated players you scored ${scored(r.vs_higher)} (${plural(r.vs_higher.games, 'game')}); against equal or lower ${scored(r.vs_lower)} (${r.vs_lower.games}).`);
+  if (!t.reviewed) {
+    parts.push('None of these games are engine-checked yet, so there is no mistake data. Press "Analyse only" on the Home page.');
+  } else {
+    let s = `<b>Where it goes wrong:</b> ${t.reviewed} of ${plural(r.games, 'game')} ${t.reviewed === 1 ? 'is' : 'are'} engine-checked. ` +
+      (t.flawed ? `In ${t.flawed} you made a mistake after this point${t.median_move ? `, typically around move ${t.median_move}` : ''}.` : 'No mistakes after this point.');
+    if (t.themes.length) s += ` Mostly: ${t.themes.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}.`;
+    if (t.repeats.length) s += '<br>' + t.repeats.map(e => `${moveNo(e.ply)}${esc(e.san)} instead of <b>${esc(e.best_san || '?')}</b> ` +
+      `<span class="muted">(${e.count}×, −${e.avg_loss} cp)</span>`).join(' · ');
+    parts.push(s);
+  }
+  $('trouble').innerHTML = parts.map(p => `<div class="note">${p}</div>`).join('');
+}
+
+function renderGames(r) {
+  if (!r.game_list.length) { $('games').innerHTML = ''; return; }
+  $('games').innerHTML = `<h3>Your games from here${r.games > r.game_list.length ? ` <span class="muted">(newest ${r.game_list.length} of ${r.games})</span>` : ''}</h3><div id="glist">` +
+    r.game_list.map(g => {
+      const e = g.error, at = e ? e.ply : g.ply;
+      return `<a href="/review?game=${encodeURIComponent(g.id)}&ply=${at}" title="Open this game in the review${e ? ' at your first mistake' : ''}">` +
+        `<span class="r ${g.result}">${g.result[0].toUpperCase()}</span>` +
+        `<span class="who">vs ${esc(g.opponent)}${g.opp_elo ? ` (${g.opp_elo})` : ''} <span class="muted">· ${when(g.played_at)}${g.time_class ? ' · ' + esc(g.time_class) : ''}</span></span>` +
+        `<span class="${e ? 'poor' : 'muted'}">${e ? `${moveNo(e.ply)}${esc(e.san)}${e.verdict === 'blunder' ? '??' : '?'}${e.best_san ? ` (best ${esc(e.best_san)})` : ''}` : g.reviewed ? 'no mistakes' : 'not checked'}</span></a>`;
+    }).join('') + '</div>';
+}
+
+async function showEngine() {
+  const fen = cur.fen;
+  if (!engineOn) { $('engine').innerHTML = ''; return; }
+  if (!engineLines[fen]) {
+    $('engine').innerHTML = '<span class="muted"><span class="spin"></span>Asking Stockfish…</span>';
+    const res = await fetch(`/api/lines?n=5&fen=${encodeURIComponent(fen)}`);
+    if (cur.fen !== fen || !engineOn) return;  // moved on meanwhile
+    if (!res.ok) { $('engine').innerHTML = `<span class="poor">${esc((await res.json().catch(() => ({}))).detail || 'The engine is not available.')}</span>`; return; }
+    engineLines[fen] = (await res.json()).lines;
+  }
+  const ls = engineLines[fen];
+  $('engine').innerHTML = ls.length ? `<b>Engine:</b> ` + ls.map(l => `<b>${esc(l.san)}</b> ${evalText(l.cp)}`).join(' · ') +
+    ` <span class="muted">(White's view; +1.0 ≈ one pawn)</span>` : '<span class="muted">Game over here.</span>';
+  renderNext();
+}
 
 async function show() {
   history.replaceState(null, '', `/tree?color=${side}` + (line.length ? `&moves=${encodeURIComponent(line.join(' '))}` : ''));
@@ -79,23 +206,28 @@ async function show() {
   const want = side + line.join(' ');
   const r = await fetch(`/api/tree?color=${side}&moves=${encodeURIComponent(line.join(' '))}`).then(r => r.json());
   if (want !== side + line.join(' ')) return;  // clicked on meanwhile
+  cur = r;
   board.position(r.fen);
   $('title').textContent = r.opening || (line.length ? 'Your games from here' : `All your games as ${side}`);
+  $('engine').innerHTML = '';
   if (!r.games) {
     $('summary').textContent = `None of your games as ${side} reached this position.`;
-    $('next').innerHTML = '';
+    for (const id of ['next', 'trouble', 'games']) $(id).innerHTML = '';
+    arrows = []; drawArrows();
     return;
   }
-  $('summary').innerHTML = `${r.games} game${r.games > 1 ? 's' : ''} · ${r.win} won, ${r.draw} drawn, ${r.loss} lost · you scored ${scored(r)}`;
-  const who = r.yours ? 'Your moves here' : "Your opponents' replies";
-  $('next').innerHTML = !r.kids.length ? '<p class="muted">The games end here.</p>' :
-    `<table><thead><tr><th>${who}</th><th class="num">Games</th><th></th><th class="num">Your score</th><th>Opening</th></tr></thead><tbody>` +
-    r.kids.map(k => `<tr tabindex="0" data-san="${esc(k.san)}"><td class="san">${num(line.length)}${esc(k.san)}</td>
-      <td class="num">${k.games} <span class="muted">(${pct(k.games / r.games)})</span></td><td>${wdl(k)}</td>
-      <td class="num">${scored(k)}</td><td class="name">${esc(k.opening || '')}</td></tr>`).join('') + '</tbody></table>' +
-    '<p class="muted" style="font-size:13px">Click a move to follow it. Score = your points per game (a draw is half). Red under 40%, green 60% or more, from 3 games.</p>';
+  $('summary').innerHTML = `${plural(r.games, 'game')} · ${r.win} won, ${r.draw} drawn, ${r.loss} lost · you scored ${scored(r)}`;
+  renderTrouble(r);
+  renderGames(r);
+  renderNext();
+  showEngine();
 }
 
+$('eng').onclick = () => { engineOn = !engineOn; $('eng').classList.toggle('on', engineOn); if (cur?.games) showEngine(); if (!engineOn) renderNext(); };
+$('next').addEventListener('click', e => {
+  const h = e.target.closest('th[data-sort]');
+  if (h) { sort = { key: h.dataset.sort, dir: sort.key === h.dataset.sort ? -sort.dir : (h.dataset.sort === 'san' ? 1 : -1) }; renderNext(); }
+});
 $('next').addEventListener('click', e => { const tr = e.target.closest('tr[data-san]'); if (tr) { line.push(tr.dataset.san); show(); } });
 $('next').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-san]'); if (tr && e.key === 'Enter') { line.push(tr.dataset.san); show(); } });
 $('path').addEventListener('click', e => { const a = e.target.closest('a[data-n]'); if (a) { line = line.slice(0, +a.dataset.n); show(); } });

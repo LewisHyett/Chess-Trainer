@@ -222,6 +222,8 @@ def main():
     t = client.get("/api/tree", params={"color": "white"}).json()
     kids = {k["san"]: k for k in t["kids"]}
     assert t["games"] == 6 and kids["e4"]["loss"] == 3 and kids["d4"]["win"] == 3 and t["yours"], t
+    assert len(t["game_list"]) == 6 and kids["d4"]["uci"] == "d2d4" and t["trouble"]["reviewed"] >= 1, t
+    assert kids["e4"]["cp_loss"] is None or kids["e4"]["evaluated"], kids["e4"]
     t = client.get("/api/tree", params={"color": "white", "moves": "d4"}).json()
     assert not t["yours"] and t["kids"][0]["san"] == "d5" and t["kids"][0]["opening"], t
     assert client.get("/api/tree", params={"color": "white", "moves": "e5"}).status_code == 400
